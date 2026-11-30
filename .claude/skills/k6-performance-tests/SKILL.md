@@ -14,7 +14,7 @@ Use it whenever you create, change or review a k6 test for the Hub, for the UI, 
 ## Language and tooling
 
 - Write plain JavaScript (ES modules). Don't use TypeScript, bundlers or Node-only packages, because k6 isn't Node.
-- Import only k6 built-in modules (`k6`, `k6/http`, `k6/metrics`, `k6/data`, `k6/execution`, `k6/encoding`) and vetted third-party modules that the Dockerfile downloads into `/opt/perftest/vendor/`. **Never import from a URL**: CDP's outbound proxy blocks `jslib.k6.io` and `raw.githubusercontent.com` while a test runs. The image is built outside CDP, so add a module with an `ADD --checksum=sha256:... <url> ./vendor/<name>-<version>.js` line in the Dockerfile, pinned to one exact release, with its licence noted. Import it from `tests/` with a relative path such as `../../vendor/k6-summary-0.0.2.js`. Don't commit third-party code to the repo, and don't use npm for it: these modules aren't published to npm, and k6 can't resolve package names.
+- Import only k6 built-in modules (`k6`, `k6/http`, `k6/metrics`, `k6/data`, `k6/execution`, `k6/encoding`, `k6/html`) and vetted third-party modules that the Dockerfile downloads into `/opt/perftest/vendor/`. **Never import from a URL**: CDP's outbound proxy blocks `jslib.k6.io` and `raw.githubusercontent.com` while a test runs. The image is built outside CDP, so add a module with an `ADD --checksum=sha256:... <url> ./vendor/<name>-<version>.js` line in the Dockerfile, pinned to one exact release, with its licence noted. Import it from `tests/` with a relative path such as `../../vendor/k6-summary-0.0.2.js`. Don't commit third-party code to the repo, and don't use npm for it: these modules aren't published to npm, and k6 can't resolve package names.
 - Don't add npm dependencies.
 - Pin the k6 version in the Docker image by tag and digest. Don't use `latest`. Stay on k6 v1 until `k6-summary` is confirmed to work with k6 v2's new summary format.
 
@@ -85,7 +85,7 @@ Only add a check like the last one if the search behaves that way. Base checks o
 
 ## Load profiles
 
-Profiles live in `tests/profiles/index.js`. `smoke` proves the scripts and reporting work (1 VU, one pass, under 1 minute). The others are named `<scenario>-<level>`, for example `spike-launch`, so each combination is its own `PROFILE` value, because the CDP Portal passes only `PROFILE`.
+Profiles live in `tests/profiles/index.js`. `smoke` proves the scripts and reporting work (1 VU, one pass, 1–2 minutes). The others are named for their scenario, with the level added where a scenario runs at more than one (`spike-launch`), because the CDP Portal passes only `PROFILE`. Keep each run under an hour.
 
 - Always run smoke before any bigger profile.
 - Take target numbers, shapes and levels from the performance test plan. Don't invent them. If a target is missing, stop and ask.
@@ -93,10 +93,16 @@ Profiles live in `tests/profiles/index.js`. `smoke` proves the scripts and repor
 
 ## Authentication
 
+The suite signs in with the UI's local mock (`AUTH_PROVIDER=local`), on the dev stack and on perf-test. The UI uses a session cookie, not tokens from the client.
+
 - Never script the interactive Entra sign-in page in k6.
-- Get tokens in `setup()` using the approach agreed for perf-test, and pass them to VUs. Refresh them before they expire in long runs. (TBC: confirm the token approach for perf-test.)
-- Test users need only the Hub roles the journey requires, such as `Hub.Viewer` or `Hub.Editor`.
-- Never log tokens or secrets.
+- **One `GET /login` per virtual user.** With redirects turned off it returns a 302 to `/hub` and sets the `sid` cookie. k6 keeps a cookie jar per virtual user, so the session then rides on every request. Set `noCookiesReset: true` in the options: by default k6 empties the jar at the start of every iteration, which would end the session after one iteration.
+- **Arrival scenarios that model a caseworker starting their day** sign in on every iteration: clear the jar first (`http.cookieJar().clear(url)`), so each iteration creates a real new session.
+- **Check a sign-in by the `/hub` heading**, not by status alone. A failed sign-in lands on `/` with a 200.
+- **Sign in again on a redirect to `/`.** Get signed-in pages with redirects off; if one redirects to `/`, the session has gone, so sign in and retry once. Count these (`sign_in_again`).
+- **Never share a session through `setup()`.** One cookie shared by every virtual user means one session and one Redis key, which is unrealistic. `setup()` may sign in for its own work (finding guides, pinning), under `setup_` name tags, and must return no cookie.
+- The mock is **one user with every Hub role** (`Hub.Viewer`, `Hub.Editor`, `Hub.Admin`). Every virtual user shares that user's records, so don't write per-user state (pins, preferences) during a load.
+- Never log cookies or secrets.
 
 ## Test data
 

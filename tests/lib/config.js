@@ -1,4 +1,10 @@
-// CDP service name for each part of the Hub under test.
+/**
+ * Settings for the suite, all from `__ENV` with safe defaults. Bad values
+ * fail the run at init.
+ *
+ * @module config
+ */
+
 const SERVICES = {
   ui: 'rpa-ai-guidance-hub-ui',
   api: 'rpa-ai-guidance-hub-api',
@@ -47,12 +53,125 @@ function baseUrl (service) {
   return `https://${name}.${environment()}.cdp-int.defra.cloud`
 }
 
+/**
+ * A number from `__ENV`, or its default when unset.
+ *
+ * @param {string} name - Variable name.
+ * @param {number} fallback - Default when unset or empty.
+ * @param {object} [limits] - Allowed range.
+ * @param {number} [limits.min] - Smallest allowed value.
+ * @param {number} [limits.max] - Largest allowed value.
+ * @param {boolean} [limits.integer] - Whether it must be a whole number.
+ * @returns {number} The value.
+ * @throws {Error} If the value is not a number or is out of range.
+ */
+function numberSetting (name, fallback, limits = {}) {
+  const { min = 0, max = Number.MAX_SAFE_INTEGER, integer = false } = limits
+  const raw = __ENV[name]
+  const value = raw === undefined || raw === '' ? fallback : Number(raw)
+
+  const valid = Number.isFinite(value) &&
+    value >= min &&
+    value <= max &&
+    (!integer || Number.isInteger(value))
+
+  if (!valid) {
+    const kind = integer ? 'a whole number' : 'a number'
+    throw new Error(
+      `${name} must be ${kind} from ${min} to ${max}, got '${raw}'`
+    )
+  }
+
+  return value
+}
+
+/**
+ * A share (a fraction from 0 to 1) from `__ENV`.
+ *
+ * @param {string} name - Variable name.
+ * @param {number} fallback - Default when unset.
+ * @returns {number} The share.
+ * @throws {Error} If the value is not from 0 to 1.
+ */
+function shareSetting (name, fallback) {
+  return numberSetting(name, fallback, { min: 0, max: 1 })
+}
+
+/**
+ * A `true` or `false` setting from `__ENV`.
+ *
+ * @param {string} name - Variable name.
+ * @param {boolean} fallback - Default when unset.
+ * @returns {boolean} The value.
+ * @throws {Error} If the value is neither `true` nor `false`.
+ */
+function booleanSetting (name, fallback) {
+  const raw = __ENV[name]
+
+  if (raw === undefined || raw === '') {
+    return fallback
+  }
+
+  if (raw !== 'true' && raw !== 'false') {
+    throw new Error(`${name} must be 'true' or 'false', got '${raw}'`)
+  }
+
+  return raw === 'true'
+}
+
 const PROFILE = __ENV.PROFILE || 'smoke'
 
 const RESULTS_DIR = __ENV.RESULTS_DIR || 'results'
+
+const IS_SMOKE = PROFILE === 'smoke'
+
+const TEST_GUIDE_TITLE_PREFIX = 'PERF TEST'
+
+// Swaps the origin of the upload form's action, for runners that can't
+// reach the uploader's browser host (a container on the dev stack).
+const CDP_UPLOADER_BROWSER_URL = (__ENV.CDP_UPLOADER_BROWSER_URL || '')
+  .replace(/\/$/, '')
+
+if (CDP_UPLOADER_BROWSER_URL &&
+  !/^https?:\/\/[^/]+$/.test(CDP_UPLOADER_BROWSER_URL)) {
+  throw new Error(
+    'CDP_UPLOADER_BROWSER_URL must be an origin such as ' +
+    `http://cdp-uploader:7337, got '${CDP_UPLOADER_BROWSER_URL}'`
+  )
+}
+
+const DEBUG = booleanSetting('DEBUG', false)
 
 const httpParams = {
   timeout: REQUEST_TIMEOUT
 }
 
-export { baseUrl, environment, httpParams, PROFILE, RESULTS_DIR }
+/**
+ * Where to post an upload: the form's own action, with its origin replaced
+ * by CDP_UPLOADER_BROWSER_URL when that is set.
+ *
+ * @param {string} action - The upload form's action.
+ * @returns {string} The URL to post the file to.
+ */
+function uploaderUrl (action) {
+  if (!CDP_UPLOADER_BROWSER_URL) {
+    return action
+  }
+
+  return action.replace(/^https?:\/\/[^/]+/, CDP_UPLOADER_BROWSER_URL)
+}
+
+export {
+  baseUrl,
+  booleanSetting,
+  DEBUG,
+  environment,
+  httpParams,
+  IS_SMOKE,
+  numberSetting,
+  PROFILE,
+  RESULTS_DIR,
+  shareSetting,
+  TEST_GUIDE_TITLE_PREFIX,
+  uploaderUrl
+}

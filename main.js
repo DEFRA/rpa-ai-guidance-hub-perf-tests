@@ -1,12 +1,85 @@
-// Entry point: picks the load profile named by PROFILE and wires its
-// scenarios to the journey functions exported below.
+/**
+ * Entry point: picks the load profile named by PROFILE, finds and pins the
+ * guides the journeys use, and exports the journey functions the profile's
+ * scenarios run.
+ *
+ * @module main
+ */
 import { PROFILE } from './tests/lib/config.js'
+import { discoverGuides } from './tests/lib/guide-discovery.js'
+import { pinGuides, unpinGuides } from './tests/lib/pins.js'
+import {
+  termsFromGuides,
+  warnOfUnsearchableGuides
+} from './tests/lib/search.js'
+import { signIn } from './tests/lib/session.js'
+import { PINNED_GUIDES_ON_ARRIVAL } from './tests/lib/settings.js'
 import { buildHandleSummary } from './tests/lib/summary.js'
 import { profileOptions } from './tests/profiles/index.js'
-import { serviceHealth } from './tests/scenarios/service-health.js'
+import { morningArrival } from './tests/scenarios/morning-arrival.js'
+import { singleGuide } from './tests/scenarios/single-guide.js'
+import { switcher } from './tests/scenarios/switcher.js'
+import {
+  assertUploadReady,
+  uploadGuide
+} from './tests/scenarios/upload-guide.js'
 
 const options = profileOptions(PROFILE)
 
+if (options.scenarios.upload_guide) {
+  assertUploadReady()
+}
+
+/**
+ * Finds the guides, warns of any search can't find, builds search terms
+ * and pins the guides morning-arrival opens. Returns no session: each
+ * virtual user signs in for itself.
+ *
+ * @returns {{ guides: object[], terms: object[], pinnedIds: string[],
+ *   pinnedByRun: string[] }} Data for the journeys and teardown().
+ */
+function setup () {
+  const guides = discoverGuides()
+  warnOfUnsearchableGuides(guides)
+
+  const pinnedIds = guides
+    .slice(0, PINNED_GUIDES_ON_ARRIVAL)
+    .map((guide) => guide.id)
+  const pinnedByRun = pinGuides(pinnedIds)
+
+  return {
+    guides: guides.map(({ id, title, sections }) => ({ id, title, sections })),
+    terms: termsFromGuides(guides),
+    pinnedIds,
+    pinnedByRun
+  }
+}
+
+/**
+ * Unpins the guides setup() pinned, leaving any pins that were already
+ * there.
+ *
+ * @param {{ pinnedByRun: string[] }} data - From setup().
+ */
+function teardown (data) {
+  if (data.pinnedByRun.length === 0) {
+    return
+  }
+
+  if (signIn({ setup: true }).ok) {
+    unpinGuides(data.pinnedByRun)
+  }
+}
+
 const handleSummary = buildHandleSummary()
 
-export { handleSummary, options, serviceHealth }
+export {
+  handleSummary,
+  morningArrival,
+  options,
+  setup,
+  singleGuide,
+  switcher,
+  teardown,
+  uploadGuide
+}

@@ -1,0 +1,14 @@
+{
+  "name": "rpa-ai-guidance-hub-perf-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Dev tooling only (lint). The k6 scripts never import from node_modules.",
+  "type": "module",
+  "scripts": {
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "eslint": "10.16.0",
+    "neostandard": "0.14.1"
+  }
+}

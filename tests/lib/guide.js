@@ -1,0 +1,109 @@
+/**
+ * Opening a guide: the page, then all of its images in parallel, every time.
+ * Images are never treated as cached, so results are a cold-cache worst case.
+ *
+ * @module guide
+ */
+import { check } from 'k6'
+import http from 'k6/http'
+
+import { guideFullLoad } from './metrics.js'
+import { guidePage } from './pages.js'
+import { htmlOf, tagged, uiUrl } from './requests.js'
+import { getPage } from './session.js'
+import { fetchStaticAssets } from './static-assets.js'
+
+/**
+ * The address of a guide, with search words and a section if given.
+ *
+ * @param {string} guideId - The guide.
+ * @param {object} [options] - Optional search words and section.
+ * @param {string} [options.q] - Words searched for.
+ * @param {string} [options.section] - Section to open at.
+ * @returns {string} The path.
+ */
+function guidePath (guideId, { q, section } = {}) {
+  const params = [
+    section && `section=${encodeURIComponent(section)}`,
+    q && `q=${encodeURIComponent(q)}`
+  ].filter(Boolean)
+  const query = params.length ? `?${params.join('&')}` : ''
+
+  return `/guides/${encodeURIComponent(guideId)}${query}`
+}
+
+/**
+ * Fetches all of a guide's images at once, as a browser scrolling the whole
+ * guide would.
+ *
+ * @param {string[]} images - Image paths from the guide page.
+ */
+function fetchImages (images) {
+  if (images.length === 0) {
+    return
+  }
+
+  const responses = http.batch(images.map((path) => [
+    'GET',
+    uiUrl(path),
+    null,
+    tagged('guide_image', 'image', { responseType: 'none' })
+  ]))
+
+  responses.forEach((res) => check(res, {
+    'guide image loads as an image': (r) => r.status === 200 &&
+      /^image\//.test(r.headers['Content-Type'] || '')
+  }))
+}
+
+/**
+ * Opens a guide as a caseworker does: the page, then all of its images.
+ * Static files are fetched afterwards, once per virtual user, outside the
+ * guide_full_load timing.
+ *
+ * @param {{ id: string, title: string }} guide - The guide to open.
+ * @param {object} [options] - Optional search words and section.
+ * @param {string} [options.q] - Words searched for, as a search result link
+ *   carries them.
+ * @param {string} [options.section] - Section to open at.
+ * @returns {boolean} Whether the page showed the guide.
+ */
+function openGuide (guide, { q, section } = {}) {
+  const name = q ? 'guide_page_with_search' : 'guide_page'
+  const started = Date.now()
+
+  const res = getPage(
+    guidePath(guide.id, { q, section }),
+    tagged(name, 'guide', { responseType: 'text' })
+  )
+  const doc = htmlOf(res)
+  const page = guidePage(doc, guide.id)
+
+  const shown = check(res, {
+    'guide page returns 200': (r) => r.status === 200,
+    'guide page shows the title its hub link had': () =>
+      page.title === guide.title
+  })
+
+  if (q) {
+    check(doc, {
+      'guide page searched for the words shows its search status': (d) =>
+        d !== null &&
+        d.find('.app-guide-keyword-search__status').size() > 0 &&
+        d.find('form.app-guide-keyword-search input[name="q"]')
+          .attr('value') === q
+    })
+  }
+
+  fetchImages(page.images)
+
+  guideFullLoad.add(Date.now() - started, {
+    guide_open: q ? 'with_search' : 'plain'
+  })
+
+  fetchStaticAssets(doc)
+
+  return shown
+}
+
+export { openGuide }

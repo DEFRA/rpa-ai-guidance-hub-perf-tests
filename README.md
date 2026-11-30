@@ -5,9 +5,14 @@ k6 performance tests for the RPA AI Guidance Hub (UI, API and search), run on th
 Standards for writing the tests are in the Claude Code skill at [.claude/skills/k6-performance-tests](.claude/skills/k6-performance-tests/SKILL.md).
 
 - [How a run works](#how-a-run-works)
-- [Layout](#layout)
-- [Configuration](#configuration)
+- [Journeys](#journeys)
 - [Profiles](#profiles)
+- [How the rates are worked out](#how-the-rates-are-worked-out)
+- [Thresholds](#thresholds)
+- [Data each journey needs](#data-each-journey-needs)
+- [Limits of the single mock user](#limits-of-the-single-mock-user)
+- [Configuration](#configuration)
+- [Layout](#layout)
 - [Running](#running)
 - [Licence](#licence)
 
@@ -33,51 +38,157 @@ If the run is stopped (for example from the Portal), k6 finishes gracefully, wri
 
 The image is built on `grafana/k6` with the same additions as the CDP perf-test image (`curl`, `aws-cli` and `TZ=Europe/London`), plus `tini`. It doesn't use `defradigital/cdp-perf-test-docker` itself, because that is `alpine/jmeter` underneath, and a k6 suite doesn't need JMeter or Java 8.
 
-## Layout
+## Journeys
 
-```
-main.js                 entry point: picks the profile, exports scenario functions and handleSummary
-tests/
-  scenarios/            one file per journey (service-health.js for now)
-  lib/                  config (base URLs, env), summary (report files)
-  profiles/             load profiles: smoke now; the others once journeys exist
-  data/                 test data (made-up or approved only)
-```
+Every request goes to the UI, except the upload journey's one browser POST to cdp-uploader. Nothing calls the API or search directly. Each journey is a module in `tests/scenarios/`.
 
-The Dockerfile downloads two third-party k6 modules, `k6-summary` and [k6-reporter](https://github.com/benc-uk/k6-reporter), into `/opt/perftest/vendor` when the image is built, each pinned by version and checksum. They can't be imported by URL because CDP's proxy blocks remote imports while a test runs.
+| Journey | One iteration | Sign-in |
+| --- | --- | --- |
+| `morning-arrival` | A caseworker starting their day: sign in, `/hub`, the Pinned page, then open the 3 pinned guides | Every iteration, with an emptied cookie jar |
+| `switcher` | One guide switch: 1–2 searches (sometimes the second one inside a guide), then open a result, with `?q=` and sometimes `&section=`. Now and then the Recently opened page first | Once per virtual user |
+| `single-guide` | `/hub`, then open one guide and stay (an open guide makes no requests) | Once per virtual user |
+| `upload-guide` | An editor uploads `tests/data/mock-guide.docx`, answers the details and converts it, then waits for search to show the new version | Once per virtual user |
+
+- Virtual users keep their cookie jar between iterations (`noCookiesReset: true`; k6 empties it each iteration by default). Any page that redirects to `/` makes the virtual user sign in again (counted in `sign_in_again`). Smoke requires none; under load, a count above 0 means the UI lost sessions.
+- **Opening a guide** fetches the page, then **all** of its images in parallel, every time: a cold-cache worst case. Static files (CSS, app JS, logo, guide JS bundles) are fetched once per virtual user.
+- **Guides are found at run time.** `setup()` signs in, clears any hub filter with the page's own link, checks the "N guides" heading matches the links, and opens each guide for its section headings. Guides titled `PERF TEST…` are left out. No guide titles are committed.
+- **Search terms** are the discovered titles and headings as phrases, single words from headings, and `tests/data/search-terms.json` (generic and no-result terms). They give search a realistic mix of costs.
+- **Search checks don't depend on which guides an environment has indexed.** They check the page is search results (not the guide list the UI falls back to when search fails) with a count, that a no-result term says no guides have it, and that searching inside a guide links only to that guide. Whether search finds the *right* guides is for the journey tests.
+- **Index coverage** is checked once in `setup()`: it searches for each guide's title and logs a warning listing any it can't find. It never fails the run.
+- **Pins:** `setup()` pins 3 guides and checks `/hub/pinned` lists them; `teardown()` unpins only what the run pinned. Nothing is pinned during the load.
+- **Uploads go live at once and can't be deleted**, so each upload adds a version to one dedicated guide, `PERF TEST k6 upload guide`, found with the new-or-update page's own title search. It is created only if it doesn't exist. Each version's title carries a unique token; the journey searches for the guide's title until the result shows that token. Form values (schemes, systems, audiences) are read from the forms, never hard-coded.
+
+## Profiles
+
+Set with `PROFILE` (or `PERF_PROFILE` on the dev stack). Shapes come from the plan's load profiles table; durations are shortened to keep runs short (the plan holds a spike 30 min and soaks for 1–2 h).
+
+| `PROFILE` | What it does | Length | Docs test type |
+| --- | --- | --- | --- |
+| `smoke` | One pass through each reader journey, and two guide switches, on one virtual user. The upload journey only with `SMOKE_UPLOAD=true` | under 1 min (1–2 with uploads) | Smoke |
+| `spike-launch` | morning-arrival ramps over 2 min to the morning window's rate and guide switching to the day's rate; both hold for 10 min, then ramp down over 2 min. Peaks at launch's 100 users | 14 min | Average-load (it has a plateau) |
+| `soak-launch` | A compressed working day at launch: switching by 50 active users (half of 100), a light trickle of later sign-ins, the lunchtime bump of 1.5× on both, and one upload every 5 min. Critical thresholds abort the run | 30 min | Soak |
+| `uat` | The `soak-launch` day at UAT's size: 20 testers, all active, with the same later sign-ins and lunchtime bump. No uploads | 30 min | Soak |
+
+Always run smoke before a bigger profile. Before `soak-launch`, run it with `SMOKE_UPLOAD=true` too, so the upload journey is proven first. That adds a minute or so, because the upload journey waits for search to index the new version, and every upload leaves a version on the upload guide.
+
+## How the rates are worked out
+
+Both reader scenarios use `ramping-arrival-rate`, with rates in iterations an hour so launch-level rates stay precise. The sums are in `tests/profiles/load-model.js`.
+
+- **morning-arrival** (one iteration is one sign-in): users × `MORNING_SIGN_IN_SHARE` ÷ `MORNING_WINDOW_S`. At 1,000 users: 1,000 × 0.8 ÷ 900 s ≈ 0.89 a second. At 100: ≈ 0.09.
+- **Later sign-ins** (soak): users × (1 − `MORNING_SIGN_IN_SHARE`) ÷ `WORKING_DAY_S`. At 1,000 users ≈ 27 an hour; at 100, ≈ 2.7.
+- **Guide switches** (one iteration is one switch): active users ÷ `SWITCH_INTERVAL_S`. At 1,000 users: 1,000 ÷ 240 s ≈ 4.2 a second; at 100, ≈ 0.42. Switches split between switcher and single-guide by `SWITCHER_WEIGHT` and `SINGLE_GUIDE_WEIGHT` (100% and 0%).
+- **`preAllocatedVUs`** is peak rate × expected iteration time (think times plus `STEP_ALLOWANCE_S` per step) × `VU_HEADROOM`, plus one. A `dropped_iterations` threshold fails the run if k6 couldn't start an iteration on time.
+
+## Thresholds
+
+From the plan's targets table. Every request has a `name` tag (one per URL pattern) and a `type` tag.
+
+| `name` | `type` | p95 | p99 | Errors |
+| --- | --- | --- | --- | --- |
+| `sign_in` | sign-in | 1 s | 2 s | <1% |
+| `hub`, `hub_pinned`, `hub_recently_opened` | hub | 500 ms | 1 s | <1% |
+| `hub_search`, `guide_search`, overall and for each `term_kind` | search | 1 s | 2 s | <1% |
+| `guide_page`, `guide_page_with_search` | guide | report only | | <0.1% |
+| `guide_image` | image | report only | | <1% |
+| `static_asset` | static | report only | | |
+| `upload_*` | upload | report only | | |
+
+- **`guide_full_load`** (a custom trend: requesting a guide page until its last image has loaded, with and without `?q=`) carries the plan's guide-open target: p95 under 800 ms, p99 under 1.5 s.
+- Image targets will be set from the first baseline.
+- Overall: `http_req_duration` p95 under 1 s and p99 under 2 s; `http_req_failed` under 1%; `checks` above 99%; `dropped_iterations` zero.
+- Soak adds `abortOnFail` (with a 1-minute `delayAbortEval`) to `http_req_failed`, `checks` and `guide_full_load`.
+- The upload journey reports `upload_scan_time`, `upload_convert_time` and `upload_time_to_searchable` (conversion complete until search shows the new version).
+- **Search speed by term:** every search is also tagged `term_kind` (`title`, `heading`, `word`, `generic` or `noResult`), and the search target applies to each kind, because search costs more for terms with many hits. Times are through the UI, so they include the page's 2 API calls and its render, not the search service alone.
+- `setup()` and `teardown()` requests are tagged `setup_*`, so they stay out of the journeys' figures.
+
+## Data each journey needs
+
+- **Guides:** at least `MIN_GUIDES` (19 on perf-test, which has 19), not counting `PERF TEST…` guides. Everything else about them is discovered at run time.
+- **Mock document:** the upload journey sends `tests/data/mock-guide.docx`, a made-up guide (a title, 3 sections of 2 subsections each, and bullet lists) with no real guidance or personal data. Without it, `soak-launch` (and `smoke` with `SMOKE_UPLOAD=true`) stops at start-up with "add tests/data/mock-guide.docx". Don't commit any other .docx.
+- **Discovery notes and HAR files** live in the [dev orchestrator](https://github.com/DEFRA/rpa-ai-guidance-hub-dev), under `docs/perf-tests/`. The HAR files hold real guide content and session cookies, so they are git-ignored there. Only `docs/perf-tests/har/README.md` is tracked.
+
+## Limits of the single mock user
+
+The mock sign-in is one user, `dev-user-123`, with `Hub.Viewer`, `Hub.Editor` and `Hub.Admin`. Every virtual user is that user, so:
+
+- They all read and write the same user's records: pins, recently opened guides and preferences. Compared with 1,000 real users, this may **overstate contention** on that one user's documents, and may **hide problems that only appear with many separate users** (for example a cold working set). Treat `hub_pinned` and `hub_recently_opened` results with that in mind.
+- Pinning during a load would make virtual users fight over one record, so it only happens once in `setup()`.
+- The mock user also uploads, so it sees the upload journey's guide. Reader journeys skip `PERF TEST…` guides.
 
 ## Configuration
+
+Every setting comes from the environment (`-e NAME=value`, or the container's environment) and has a safe default. A bad value stops the run at start-up.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `ENVIRONMENT` | required | CDP environment, for example `perf-test`. Builds each service's URL |
-| `PROFILE` | `smoke` | Load profile. The CDP Portal sets it. `PERF_PROFILE` takes precedence (the dev orchestrator uses it). See [Profiles](#profiles) |
+| `PROFILE` | `smoke` | Load profile. The CDP Portal sets it. `PERF_PROFILE` takes precedence (the dev orchestrator uses it) |
+| `UI_BASE_URL`, `API_BASE_URL`, `SEARCH_BASE_URL` | `https://<service>.$ENVIRONMENT.cdp-int.defra.cloud` | Override a service's URL. Only the UI's is used |
+| `CDP_UPLOADER_BROWSER_URL` | none | Replaces the origin of the upload form's action, for runners that can't reach the uploader's browser host. The dev stack's `.env` sets `http://cdp-uploader:7337` |
 | `RESULTS_OUTPUT_S3_PATH` | none | Where to publish results. CDP sets it. Empty skips publishing |
-| `S3_ENDPOINT` | `https://s3.eu-west-2.amazonaws.com` | S3 endpoint for publishing (LocalStack or floci locally) |
-| `UI_BASE_URL`, `API_BASE_URL`, `SEARCH_BASE_URL` | `https://<service>.$ENVIRONMENT.cdp-int.defra.cloud` | Override a service's URL |
+| `S3_ENDPOINT` | `https://s3.eu-west-2.amazonaws.com` | S3 endpoint for publishing |
 | `REPORTS_DIR` | `/opt/perftest/results` | Results directory |
+| `DEBUG` | `false` | Logs failed sign-ins |
 
-Arguments to the container are passed to `k6 run`.
+**Load model** (plan figures unless marked):
 
-## Profiles
-
-| `PROFILE` | What it does | Status |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `smoke` | One pass over each service's health endpoint, to prove the scripts and reporting work | Ready |
-| `spike-launch`, `spike-rollout` | Peak load | Waiting for journeys |
-| `soak-launch`, `soak-rollout` | Sustained load over a long run | Waiting for journeys |
-| `stress-launch`, `stress-rollout` | Step up until the service breaks | Waiting for journeys |
-| `search-launch`, `search-rollout` | Search service on its own | Waiting for journeys |
+| `LAUNCH_USERS` | `100` | Users at launch |
+| `UAT_USERS`, `UAT_ACTIVE_SHARE` | `20`, `1` | Our choice: UAT's testers (the top of 15–20), all active |
+| `MORNING_SIGN_IN_SHARE` | `0.8` | Share of users signing in during the morning window |
+| `MORNING_WINDOW_S` | `900` | The morning window (15 min) |
+| `WORKING_DAY_S` | `27000` | Our choice: the day the remaining sign-ins spread over (7.5 h) |
+| `SWITCH_INTERVAL_S` | `240` | Time between guide switches (the plan's 3–5 min) |
+| `SOAK_ACTIVE_SHARE` | `0.5` | Share of users active through the day in soak (the plan's 400–600 of 1,000 at rollout, applied to launch) |
+| `LUNCH_BUMP` | `1.5` | Lunchtime multiplier in soak |
+| `SWITCHER_WEIGHT`, `SINGLE_GUIDE_WEIGHT` | `1`, `0` | Journey mix for guide switches; must add up to 1 |
+| `MIN_GUIDES` | `19` on perf-test, else `PINNED_GUIDES_ON_ARRIVAL` | Fewest guides setup must find |
+| `VU_HEADROOM`, `STEP_ALLOWANCE_S`, `UPLOAD_WAIT_ALLOWANCE_S` | `1.5`, `2`, `120` | Our choice: `preAllocatedVUs` sizing |
 
-Profiles waiting for journeys stop at start-up with a message saying so.
+**Journey shape:**
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `THINK_TIME_MIN_S`, `THINK_TIME_MAX_S` | `5`, `30` (smoke: `1`, `2`) | Random think time between steps, never at the end of an iteration |
+| `PINNED_GUIDES_ON_ARRIVAL` | `3` | Guides pinned in setup and opened on arrival |
+| `SEARCHES_PER_SWITCH_MIN`, `SEARCHES_PER_SWITCH_MAX` | `1`, `2` | Searches before each guide |
+| `NO_RESULT_TERM_SHARE`, `GENERIC_TERM_SHARE` | `0.1`, `0.2` | Our choice: share of searches using committed terms; the rest use discovered terms |
+| `GUIDE_SEARCH_SHARE` | `0.5` | Our choice: chance a later search looks inside a guide found earlier |
+| `SECTION_OPEN_SHARE` | `0.5` | Our choice: chance of opening a section result rather than a guide result |
+| `RECENTLY_OPENED_SHARE` | `0.1` | Our choice: chance a switch starts at the Recently opened page |
+| `SMOKE_UPLOAD` | `false` | Our choice: run the upload journey in `smoke` too |
+| `UPLOAD_INTERVAL_S` | `300` | Our choice: one upload every 5 min in `soak-launch` |
+| `UPLOAD_POLL_INTERVAL_S`, `UPLOAD_POLL_TIMEOUT_S` | `5`, `120` | Status polling, as the UI's page polls |
+| `UPLOAD_SEARCH_POLL_INTERVAL_S`, `UPLOAD_SEARCHABLE_TIMEOUT_S` | `10`, `300` | Polling search for the new version |
+
+Arguments to the container are passed to `k6 run`, so `-e NAME=value` works there too.
+
+## Layout
+
+```
+main.js                 entry point: profile, setup (find and pin guides), teardown, journey exports
+tests/
+  scenarios/            one file per journey
+  lib/                  config, settings, session (sign-in), pages (HTML parsing), guide, search,
+                        static assets, pins, guide discovery, metrics, summary (report files)
+  profiles/             profiles, load model (rates and VU sizing), thresholds
+  data/                 search-terms.json; mock-guide.docx once the team adds it
+eslint.config.js        lint config (dev only, with package.json and .npmrc)
+```
+
+The Dockerfile downloads two third-party k6 modules, `k6-summary` and [k6-reporter](https://github.com/benc-uk/k6-reporter), into `/opt/perftest/vendor` when the image is built, each pinned by version and checksum. They can't be imported by URL because CDP's proxy blocks remote imports while a test runs.
 
 ## Running
 
+**Against the local Hub stack:** from [rpa-ai-guidance-hub-dev](https://github.com/DEFRA/rpa-ai-guidance-hub-dev), run `uv run task perf`. Reports land in `reports/perf/<RUN_ID>/` and are published to floci. Locally this is a check of the scripts, not a benchmark.
+
 **On CDP:** pick the suite and a profile in the CDP Portal. Images are built and published by [.github/workflows/publish.yml](.github/workflows/publish.yml) on every push to `main`.
 
-**Against the local Hub stack:** from [rpa-ai-guidance-hub-dev](https://github.com/DEFRA/rpa-ai-guidance-hub-dev), run `uv run task perf`. Reports land in `reports/perf/<RUN_ID>/` and are published to floci. Locally this is a smoke check of the scripts, not a benchmark.
-
 **Standalone, against services on the host:** `docker compose up --build`. Results go to `./results` and to LocalStack's `s3://test-results`.
+
+**Lint:** `npm ci`, then `npm run lint` (ESLint with neostandard). The npm packages are dev tooling only; the k6 scripts never import from `node_modules`.
 
 ## Licence
 

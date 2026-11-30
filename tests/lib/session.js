@@ -1,0 +1,159 @@
+/**
+ * Signing in with the UI's local mock and getting signed-in pages.
+ *
+ * `GET /login` answers at once with a 302 to /hub and a `sid` cookie, which
+ * k6's per-VU cookie jar then sends on every request. A failed sign-in lands
+ * on `/` with a 200, so sign-in is checked by the /hub heading. A page that
+ * redirects to `/` means the session has gone, and the user signs in again.
+ *
+ * @module session
+ */
+import { check } from 'k6'
+import http from 'k6/http'
+
+import { baseUrl, DEBUG } from './config.js'
+import { signInAgain } from './metrics.js'
+import { htmlOf, pathOf, tagged, textOf, uiUrl } from './requests.js'
+import { fetchStaticAssets } from './static-assets.js'
+
+const HUB_HEADING = 'RPA Guidance hub'
+
+const SIGN_IN_PAGE = '/'
+
+const READER_TAGS = { signIn: 'sign_in', hub: 'hub', hubType: 'hub' }
+
+const SETUP_TAGS = {
+  signIn: 'setup_sign_in',
+  hub: 'setup_hub',
+  hubType: 'setup'
+}
+
+let signedIn = false
+
+/**
+ * Signs in with the mock, then loads /hub as the redirect would, with its
+ * static files the first time this virtual user sees them.
+ *
+ * @param {object} [options] - Options.
+ * @param {boolean} [options.setup] - Tag the requests as setup's and skip
+ *   static files, to keep them out of the journeys' metrics.
+ * @returns {{ ok: boolean, hub: import('k6/http').RefinedResponse | null,
+ *   doc: import('k6/html').Selection | null }} The outcome and the hub page.
+ */
+function signIn ({ setup = false } = {}) {
+  const names = setup ? SETUP_TAGS : READER_TAGS
+  const login = http.get(
+    uiUrl('/login'),
+    tagged(names.signIn, 'sign-in', { redirects: 0 })
+  )
+
+  const redirected = check(login, {
+    'sign-in redirects to the hub': (r) =>
+      r.status === 302 && pathOf(r.headers.Location) === '/hub',
+    'sign-in sets the session cookie': (r) =>
+      Array.isArray(r.cookies.sid) && r.cookies.sid.length > 0
+  })
+
+  if (!redirected) {
+    signedIn = false
+    return { ok: false, hub: null, doc: null }
+  }
+
+  const hub = http.get(
+    uiUrl('/hub'),
+    tagged(names.hub, names.hubType, { redirects: 0 })
+  )
+  const doc = htmlOf(hub)
+
+  signedIn = check(hub, {
+    'hub shows the hub heading after sign-in': (r) =>
+      r.status === 200 && textOf(doc, 'h1') === HUB_HEADING
+  })
+
+  if (DEBUG && !signedIn) {
+    console.log(`Sign-in failed: /hub returned ${hub.status}`)
+  }
+
+  if (signedIn && !setup) {
+    fetchStaticAssets(doc)
+  }
+
+  return { ok: signedIn, hub, doc }
+}
+
+/**
+ * Whether this virtual user has a session.
+ *
+ * @returns {boolean} True once signed in, until the session is lost.
+ */
+function isSignedIn () {
+  return signedIn
+}
+
+/**
+ * Signs in on this virtual user's first iteration, or after a lost session.
+ * Otherwise relies on the cookie jar.
+ *
+ * @returns {boolean} Whether the virtual user has a session.
+ */
+function ensureSignedIn () {
+  if (signedIn) {
+    return true
+  }
+
+  return signIn().ok
+}
+
+/**
+ * Empties the cookie jar, so the next sign-in starts a new session, as a
+ * caseworker starting their day in a fresh browser does.
+ */
+function clearSession () {
+  http.cookieJar().clear(baseUrl('ui'))
+  signedIn = false
+}
+
+/**
+ * Whether a response sends the user to the sign-in page.
+ *
+ * @param {import('k6/http').RefinedResponse} res - The response.
+ * @returns {boolean} True for a redirect to `/`.
+ */
+function sentToSignIn (res) {
+  return res.status === 302 && pathOf(res.headers.Location) === SIGN_IN_PAGE
+}
+
+/**
+ * GETs a signed-in UI page without following redirects. If the page sends
+ * the user to sign in, signs in again and retries once.
+ *
+ * @param {string} path - Path or absolute UI URL.
+ * @param {object} params - Request parameters from `tagged()`.
+ * @returns {import('k6/http').RefinedResponse} The response.
+ */
+function getPage (path, params) {
+  const url = uiUrl(path)
+  const res = http.get(url, { ...params, redirects: 0 })
+
+  if (!sentToSignIn(res)) {
+    return res
+  }
+
+  signInAgain.add(1)
+
+  if (!signIn().ok) {
+    return res
+  }
+
+  return http.get(url, { ...params, redirects: 0 })
+}
+
+export {
+  clearSession,
+  ensureSignedIn,
+  getPage,
+  HUB_HEADING,
+  isSignedIn,
+  sentToSignIn,
+  signIn
+}
