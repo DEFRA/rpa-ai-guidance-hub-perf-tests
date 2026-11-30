@@ -9,7 +9,7 @@ import { check } from 'k6'
 import http from 'k6/http'
 
 import { pinForms } from './pages.js'
-import { htmlOf, pathOf, tagged, uiUrl } from './requests.js'
+import { htmlOf, pathOf, SETUP_TAGS, tagged, uiUrl } from './requests.js'
 import { getPage } from './session.js'
 
 /**
@@ -44,7 +44,7 @@ function postPinToggle (fields) {
   return check(res, {
     'setup: pin toggle returns to the pinned page': (r) =>
       r.status === 302 && pathOf(r.headers.Location) === '/hub/pinned'
-  })
+  }, SETUP_TAGS)
 }
 
 /**

@@ -33,6 +33,11 @@ LOG_FILE="${LOG_DIR}/k6.log"
 
 mkdir -p "$RESULTS_DIR" "$LOG_DIR"
 
+# A reused results directory (compose.yml's ./results) would otherwise
+# publish an earlier run's report when this run writes none.
+rm -f "${RESULTS_DIR}/index.html" "${RESULTS_DIR}/dashboard.html" \
+  "${RESULTS_DIR}/summary.json" "${RESULTS_DIR}/junit.xml" "$LOG_FILE"
+
 # index.html comes from handleSummary. k6's web dashboard adds a time-series
 # report as dashboard.html, but skips it on short runs such as smoke.
 export K6_WEB_DASHBOARD="${K6_WEB_DASHBOARD:-true}"
@@ -70,8 +75,12 @@ k6_pid=$!
 
 trap 'echo "Stop requested; asking k6 to finish"; kill -TERM "$k6_pid" 2>/dev/null' TERM INT
 
-# wait returns early when a trapped signal arrives, so wait again until k6 has
+# Wait once even if k6 has already exited, so its exit code is kept. wait
+# returns early when a trapped signal arrives, so wait again until k6 has
 # really exited.
+wait "$k6_pid"
+test_exit_code=$?
+
 while kill -0 "$k6_pid" 2>/dev/null; do
   wait "$k6_pid"
   test_exit_code=$?

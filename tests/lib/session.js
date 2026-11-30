@@ -13,16 +13,23 @@ import http from 'k6/http'
 
 import { baseUrl, DEBUG } from './config.js'
 import { signInAgain } from './metrics.js'
-import { htmlOf, pathOf, tagged, textOf, uiUrl } from './requests.js'
+import {
+  htmlOf,
+  pathOf,
+  SETUP_TAGS,
+  tagged,
+  textOf,
+  uiUrl
+} from './requests.js'
 import { fetchStaticAssets } from './static-assets.js'
 
 const HUB_HEADING = 'RPA Guidance hub'
 
 const SIGN_IN_PAGE = '/'
 
-const READER_TAGS = { signIn: 'sign_in', hub: 'hub', hubType: 'hub' }
+const READER_NAMES = { signIn: 'sign_in', hub: 'hub', hubType: 'hub' }
 
-const SETUP_TAGS = {
+const SETUP_NAMES = {
   signIn: 'setup_sign_in',
   hub: 'setup_hub',
   hubType: 'setup'
@@ -41,7 +48,8 @@ let signedIn = false
  *   doc: import('k6/html').Selection | null }} The outcome and the hub page.
  */
 function signIn ({ setup = false } = {}) {
-  const names = setup ? SETUP_TAGS : READER_TAGS
+  const names = setup ? SETUP_NAMES : READER_NAMES
+  const checkTags = setup ? SETUP_TAGS : undefined
   const login = http.get(
     uiUrl('/login'),
     tagged(names.signIn, 'sign-in', { redirects: 0 })
@@ -52,7 +60,7 @@ function signIn ({ setup = false } = {}) {
       r.status === 302 && pathOf(r.headers.Location) === '/hub',
     'sign-in sets the session cookie': (r) =>
       Array.isArray(r.cookies.sid) && r.cookies.sid.length > 0
-  })
+  }, checkTags)
 
   if (!redirected) {
     signedIn = false
@@ -68,7 +76,7 @@ function signIn ({ setup = false } = {}) {
   signedIn = check(hub, {
     'hub shows the hub heading after sign-in': (r) =>
       r.status === 200 && textOf(doc, 'h1') === HUB_HEADING
-  })
+  }, checkTags)
 
   if (DEBUG && !signedIn) {
     console.log(`Sign-in failed: /hub returned ${hub.status}`)

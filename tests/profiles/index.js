@@ -11,12 +11,14 @@
  *
  * @module profiles
  */
+import { LOAD_TAGS } from '../lib/requests.js'
 import {
   LAUNCH_USERS,
   LUNCH_BUMP,
   SINGLE_GUIDE_WEIGHT,
   SMOKE_UPLOAD,
   SOAK_ACTIVE_SHARE,
+  SOAK_DURATION_S,
   SWITCHER_WEIGHT,
   UAT_ACTIVE_SHARE,
   UAT_USERS,
@@ -31,10 +33,11 @@ import {
   SINGLE_GUIDE_S,
   SWITCHER_S,
   switchesPerHour,
+  UPLOAD_MAX_S,
   UPLOAD_S,
   vusFor
 } from './load-model.js'
-import { thresholds } from './thresholds.js'
+import { scoped, thresholds, UPLOAD_SCENARIO } from './thresholds.js'
 
 // The plan holds 30 min; 10 is enough at launch's scale. Sign-ins hold for
 // the same 10 min: the morning window still sets their rate.
@@ -42,20 +45,39 @@ const SPIKE_RAMP = 2 * 60
 const SPIKE_HOLD = 10 * 60
 const RAMP_DOWN = 2 * 60
 
-// The plan says 1–2 hours; 30 min is our choice.
+// The plan soaks for 1–2 hours. SOAK_DURATION_S (30 min by default) sets
+// the length; the ramps stay fixed and the morning, lunch and afternoon
+// holds share the rest 8 : 6 : 8.
 const SOAK_RAMP = 2 * 60
-const SOAK_MORNING = 8 * 60
 const SOAK_BUMP_RAMP = 2 * 60
-const SOAK_LUNCH = 6 * 60
-const SOAK_AFTERNOON = 8 * 60
-const SOAK_S = SOAK_RAMP + SOAK_MORNING + 2 * SOAK_BUMP_RAMP + SOAK_LUNCH +
-  SOAK_AFTERNOON + RAMP_DOWN
+const SOAK_S = SOAK_DURATION_S
+const SOAK_HOLDS_S = SOAK_S - SOAK_RAMP - 2 * SOAK_BUMP_RAMP - RAMP_DOWN
+const SOAK_HOLD_PARTS = { morning: 8, lunch: 6, afternoon: 8 }
+const SOAK_HOLD_TOTAL = Object.values(SOAK_HOLD_PARTS)
+  .reduce((sum, part) => sum + part, 0)
+
+const soakHold = (part) =>
+  Math.round(SOAK_HOLDS_S * SOAK_HOLD_PARTS[part] / SOAK_HOLD_TOTAL)
+const SOAK_MORNING = soakHold('morning')
+const SOAK_LUNCH = soakHold('lunch')
+const SOAK_AFTERNOON = SOAK_HOLDS_S - SOAK_MORNING - SOAK_LUNCH
 
 const SMOKE_READER_MAX_DURATION = '2m'
 
 // A second switch proves the session lasts from one iteration to the next.
 const SMOKE_SWITCHES = 2
-const SMOKE_UPLOAD_MAX_DURATION = '8m'
+
+// Requests smoke's switcher plan must make, so a branch it skipped can't
+// leave its thresholds green with no samples.
+const SMOKE_MUST_REQUEST = Object.fromEntries([
+  'name:hub_search,term_kind:title',
+  'name:hub_search,term_kind:heading',
+  'name:hub_search,term_kind:noResult',
+  'name:guide_search',
+  'name:hub_recently_opened',
+  'name:guide_page_with_search,guide_open:section',
+  'name:guide_page_with_search,guide_open:with_search'
+].map((filter) => [`http_reqs{${filter}}`, ['count>0']]))
 
 const COMMON_OPTIONS = {
   // k6 otherwise empties the cookie jar each iteration, losing the session.
@@ -98,7 +120,8 @@ function arrivals (exec, stages, iterationS) {
     startRate: 0,
     timeUnit: RATE_UNIT,
     stages: rated,
-    preAllocatedVUs: vusFor(peak, iterationS)
+    preAllocatedVUs: vusFor(peak, iterationS),
+    tags: LOAD_TAGS
   }
 }
 
@@ -162,7 +185,9 @@ function spike (levelUsers) {
 
 /**
  * The upload scenario: one upload every UPLOAD_INTERVAL_S. The rate is our
- * choice: the plan leaves upload out of scope.
+ * choice: the plan leaves upload out of scope. An upload started near the
+ * end gets as long as an upload can take to finish, rather than the default
+ * 30 s, so it still records whether search found it.
  *
  * @param {number} startS - When to start, in seconds.
  * @param {number} durationS - How long to run, in seconds.
@@ -176,15 +201,20 @@ function uploads (startS, durationS) {
     timeUnit: `${UPLOAD_INTERVAL_S}s`,
     startTime: `${startS}s`,
     duration: `${durationS}s`,
-    preAllocatedVUs: vusFor(3600 / UPLOAD_INTERVAL_S, UPLOAD_S)
+    gracefulStop: `${UPLOAD_MAX_S}s`,
+    preAllocatedVUs: vusFor(3600 / UPLOAD_INTERVAL_S, UPLOAD_S),
+    tags: LOAD_TAGS
   }
 }
 
 /**
- * Soak: a working day, compressed. Mostly switching by the level's active
- * users, a light trickle of later sign-ins, the lunchtime bump on both, and
- * optionally uploads throughout, to see conversion and indexing cost beside
- * readers. The docs call this a soak test.
+ * Soak: a working day's traffic shape in a shortened observation window.
+ * Mostly switching by the level's active users, a light trickle of later
+ * sign-ins, the lunchtime bump on both, and optionally uploads throughout,
+ * to see conversion and indexing cost beside readers. The docs call this a
+ * soak test, but the default 30 min doesn't compress session expiry or slow
+ * build-ups of memory, connections or queues: a pass isn't evidence of
+ * endurance across a working day. SOAK_DURATION_S runs it for longer.
  *
  * @param {number} levelUsers - The level's expected users.
  * @param {object} [options] - Options.
@@ -215,11 +245,12 @@ function soak (levelUsers, {
       ),
       ...(withUploads
         ? {
-            upload_guide: uploads(SOAK_RAMP, SOAK_S - SOAK_RAMP - RAMP_DOWN)
+            [UPLOAD_SCENARIO]:
+              uploads(SOAK_RAMP, SOAK_S - SOAK_RAMP - RAMP_DOWN)
           }
         : {})
     },
-    thresholds: thresholds({ abortOnFail: true })
+    thresholds: thresholds({ abortOnFail: true, withUploads })
   }
 }
 
@@ -236,7 +267,8 @@ function smoke () {
     exec,
     vus: 1,
     iterations,
-    maxDuration
+    maxDuration,
+    tags: LOAD_TAGS
   })
 
   return {
@@ -245,14 +277,15 @@ function smoke () {
       switcher: once('switcher', SMOKE_READER_MAX_DURATION, SMOKE_SWITCHES),
       single_guide: once('singleGuide', SMOKE_READER_MAX_DURATION),
       ...(SMOKE_UPLOAD
-        ? { upload_guide: once('uploadGuide', SMOKE_UPLOAD_MAX_DURATION) }
+        ? { [UPLOAD_SCENARIO]: once('uploadGuide', `${UPLOAD_MAX_S}s`) }
         : {})
     },
     thresholds: {
-      ...thresholds(),
-      checks: ['rate==1.0'],
-      http_req_failed: ['rate==0'],
-      sign_in_again: ['count==0']
+      ...thresholds({ withUploads: SMOKE_UPLOAD }),
+      [scoped('checks', LOAD_TAGS)]: ['rate==1.0'],
+      [scoped('http_req_failed', LOAD_TAGS)]: ['rate==0'],
+      sign_in_again: ['count==0'],
+      ...SMOKE_MUST_REQUEST
     }
   }
 }

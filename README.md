@@ -45,16 +45,16 @@ Every request goes to the UI, except the upload journey's one browser POST to cd
 | Journey | One iteration | Sign-in |
 | --- | --- | --- |
 | `morning-arrival` | A caseworker starting their day: sign in, `/hub`, the Pinned page, then open the 3 pinned guides | Every iteration, with an emptied cookie jar |
-| `switcher` | One guide switch: 1–2 searches (sometimes the second one inside a guide), then open a result, with `?q=` and sometimes `&section=`. Now and then the Recently opened page first | Once per virtual user |
+| `switcher` | One guide switch: 1–2 searches (sometimes the second one inside a guide), then open a result from the last results page, with `?q=` and sometimes `&section=`. Now and then the Recently opened page first. In smoke it follows a fixed plan instead (see Profiles) | Once per virtual user |
 | `single-guide` | `/hub`, then open one guide and stay (an open guide makes no requests) | Once per virtual user |
 | `upload-guide` | An editor uploads `tests/data/mock-guide.docx`, answers the details and converts it, then waits for search to show the new version | Once per virtual user |
 
 - Virtual users keep their cookie jar between iterations (`noCookiesReset: true`; k6 empties it each iteration by default). Any page that redirects to `/` makes the virtual user sign in again (counted in `sign_in_again`). Smoke requires none; under load, a count above 0 means the UI lost sessions.
 - **Opening a guide** fetches the page, then **all** of its images in parallel, every time: a cold-cache worst case. Static files (CSS, app JS, logo, guide JS bundles) are fetched once per virtual user.
 - **Guides are found at run time.** `setup()` signs in, clears any hub filter with the page's own link, checks the "N guides" heading matches the links, and opens each guide for its section headings. Guides titled `PERF TEST…` are left out. No guide titles are committed.
-- **Search terms** are the discovered titles and headings as phrases, single words from headings, and `tests/data/search-terms.json` (generic and no-result terms). They give search a realistic mix of costs.
-- **Search checks don't depend on which guides an environment has indexed.** They check the page is search results (not the guide list the UI falls back to when search fails) with a count, that a no-result term says no guides have it, and that searching inside a guide links only to that guide. Whether search finds the *right* guides is for the journey tests.
-- **Index coverage** is checked once in `setup()`: it searches for each guide's title and logs a warning listing any it can't find. It never fails the run.
+- **Search terms** are the titles and headings of guides search can find, as phrases, single words from those headings, and `tests/data/search-terms.json` (generic and no-result terms). They give search a realistic mix of costs.
+- **Index coverage** is checked once in `setup()`: it searches for each guide's title and logs any it can't find. Fewer than `MIN_SEARCHABLE_SHARE` found (all of them by default) fails the run before the load starts: an empty or partial index would leave out result pages, searches in a guide and opening guides from results.
+- **Search checks tell a working search from an empty one.** Every search must show search results (not the guide list the UI falls back to when search fails) with a count. A title must list its own guide; a heading or word from a searchable guide must find at least one guide; a no-result term must say no guides have it; a search inside a guide must find matches and link only to that guide. Generic terms may find anything. Ranking and relevance are for the journey tests.
 - **Pins:** `setup()` pins 3 guides and checks `/hub/pinned` lists them; `teardown()` unpins only what the run pinned. Nothing is pinned during the load.
 - **Uploads go live at once and can't be deleted**, so each upload adds a version to one dedicated guide, `PERF TEST k6 upload guide`, found with the new-or-update page's own title search. It is created only if it doesn't exist. Each version's title carries a unique token; the journey searches for the guide's title until the result shows that token. Form values (schemes, systems, audiences) are read from the forms, never hard-coded.
 
@@ -64,10 +64,12 @@ Set with `PROFILE` (or `PERF_PROFILE` on the dev stack). Shapes come from the pl
 
 | `PROFILE` | What it does | Length | Docs test type |
 | --- | --- | --- | --- |
-| `smoke` | One pass through each reader journey, and two guide switches, on one virtual user. The upload journey only with `SMOKE_UPLOAD=true` | under 1 min (1–2 with uploads) | Smoke |
+| `smoke` | One pass through each reader journey, and two guide switches, on one virtual user. The switches follow a fixed plan: Recently opened, a heading search, a search in a guide and a section opened; then a no-result search, a title search and a guide opened. Thresholds require a request on each of those paths. The upload journey only with `SMOKE_UPLOAD=true` | under 1 min (1–2 with uploads) | Smoke |
 | `spike-launch` | morning-arrival ramps over 2 min to the morning window's rate and guide switching to the day's rate; both hold for 10 min, then ramp down over 2 min. Peaks at launch's 100 users | 14 min | Average-load (it has a plateau) |
-| `soak-launch` | A compressed working day at launch: switching by 50 active users (half of 100), a light trickle of later sign-ins, the lunchtime bump of 1.5× on both, and one upload every 5 min. Critical thresholds abort the run | 30 min | Soak |
-| `uat` | The `soak-launch` day at UAT's size: 20 testers, all active, with the same later sign-ins and lunchtime bump. No uploads | 30 min | Soak |
+| `soak-launch` | A working day's traffic shape at launch, in a shortened window: switching by 50 active users (half of 100), a light trickle of later sign-ins, the lunchtime bump of 1.5× on both, and one upload every 5 min. Critical thresholds abort the run. The last upload may run on for up to 13 min after the readers stop, so it can finish | 30 min (`SOAK_DURATION_S`) | Soak |
+| `uat` | The `soak-launch` day at UAT's size: 20 testers, all active, with the same later sign-ins and lunchtime bump. No uploads | 30 min (`SOAK_DURATION_S`) | Soak |
+
+The soaks squeeze a working day's shape into 30 minutes by default. That shows reader latency beside uploads, but it doesn't compress session expiry or slow build-ups of memory, connections or queues, so a pass isn't evidence of endurance across a real working day. Set `SOAK_DURATION_S` (up to 7,200, the plan's 2 h) for a longer run: the ramps stay the same and the morning, lunch and afternoon holds stretch.
 
 Always run smoke before a bigger profile. Before `soak-launch`, run it with `SMOKE_UPLOAD=true` too, so the upload journey is proven first. That adds a minute or so, because the upload journey waits for search to index the new version, and every upload leaves a version on the upload guide.
 
@@ -89,18 +91,20 @@ From the plan's targets table. Every request has a `name` tag (one per URL patte
 | `sign_in` | sign-in | 1 s | 2 s | <1% |
 | `hub`, `hub_pinned`, `hub_recently_opened` | hub | 500 ms | 1 s | <1% |
 | `hub_search`, `guide_search`, overall and for each `term_kind` | search | 1 s | 2 s | <1% |
-| `guide_page`, `guide_page_with_search` | guide | report only | | <0.1% |
+| `guide_page`, `guide_page_with_search` | guide | 800 ms | 1.5 s | <0.1% |
 | `guide_image` | image | report only | | <1% |
 | `static_asset` | static | report only | | |
 | `upload_*` | upload | report only | | |
 
-- **`guide_full_load`** (a custom trend: requesting a guide page until its last image has loaded, with and without `?q=`) carries the plan's guide-open target: p95 under 800 ms, p99 under 1.5 s.
+- **The guide-open target applies to the guide page request**, as the team decided (discovery §12, question 8). **`guide_full_load`** (a custom trend: requesting a guide page until its last image has loaded) is report-only. It and the guide page requests are tagged `guide_open` (`plain`, `with_search` or `section`).
 - Image targets will be set from the first baseline.
-- Overall: `http_req_duration` p95 under 1 s and p99 under 2 s; `http_req_failed` under 1%; `checks` above 99%; `dropped_iterations` zero.
-- Soak adds `abortOnFail` (with a 1-minute `delayAbortEval`) to `http_req_failed`, `checks` and `guide_full_load`.
+- Overall, for the scenarios' work only (`phase:load`): `http_req_duration` p95 under 1 s and p99 under 2 s; `http_req_failed` under 1%; `checks` above 99%. `dropped_iterations` zero.
+- Every `setup()` and `teardown()` check (`phase:setup`) must pass.
+- When the upload scenario runs, every one of its checks must pass (`checks{scenario:upload_guide}`): its few checks would otherwise hide among the readers'. `upload_completed` records, for every upload, whether it got as far as search finding the new version, and must be 100%, so an upload that stops early still fails the run. `upload_started` counts every upload begun; more starts than `upload_completed` samples means an upload was cut off. Upload timings stay report-only.
+- Soak adds `abortOnFail` (with a 1-minute `delayAbortEval`) to `http_req_failed`, `checks` and the guide page durations.
 - The upload journey reports `upload_scan_time`, `upload_convert_time` and `upload_time_to_searchable` (conversion complete until search shows the new version).
 - **Search speed by term:** every search is also tagged `term_kind` (`title`, `heading`, `word`, `generic` or `noResult`), and the search target applies to each kind, because search costs more for terms with many hits. Times are through the UI, so they include the page's 2 API calls and its render, not the search service alone.
-- `setup()` and `teardown()` requests are tagged `setup_*`, so they stay out of the journeys' figures.
+- `setup()` and `teardown()` requests are named `setup_*`, so they stay out of each request's figures. k6 gives them no scenario tags, so the overall thresholds count only requests and checks tagged `phase:load`, which every scenario sets.
 
 ## Data each journey needs
 
@@ -145,6 +149,8 @@ Every setting comes from the environment (`-e NAME=value`, or the container's en
 | `LUNCH_BUMP` | `1.5` | Lunchtime multiplier in soak |
 | `SWITCHER_WEIGHT`, `SINGLE_GUIDE_WEIGHT` | `1`, `0` | Journey mix for guide switches; must add up to 1 |
 | `MIN_GUIDES` | `19` on perf-test, else `PINNED_GUIDES_ON_ARRIVAL` | Fewest guides setup must find |
+| `MIN_SEARCHABLE_SHARE` | `1` | Share of those guides search must find by title before the load starts |
+| `SOAK_DURATION_S` | `1800` | Length of `soak-launch` and `uat`, 1,800 to 7,200 s |
 | `VU_HEADROOM`, `STEP_ALLOWANCE_S`, `UPLOAD_WAIT_ALLOWANCE_S` | `1.5`, `2`, `120` | Our choice: `preAllocatedVUs` sizing |
 
 **Journey shape:**

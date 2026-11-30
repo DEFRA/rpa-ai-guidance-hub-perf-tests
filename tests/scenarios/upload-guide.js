@@ -16,8 +16,10 @@ import http from 'k6/http'
 
 import { TEST_GUIDE_TITLE_PREFIX, uploaderUrl } from '../lib/config.js'
 import {
+  uploadCompleted,
   uploadConvertTime,
   uploadScanTime,
+  uploadStarted,
   uploadTimeToSearchable
 } from '../lib/metrics.js'
 import { searchResults } from '../lib/pages.js'
@@ -45,6 +47,10 @@ const DOCX_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 const UPLOAD_GUIDE_TITLE = `${TEST_GUIDE_TITLE_PREFIX} k6 upload guide`
+
+// What the new-or-update page shows, with a 200 and no guides, when its
+// search fails.
+const SEARCH_UNAVAILABLE = 'Search is not available at the moment'
 
 const UPLOAD = '/create-guidance/upload-guide'
 
@@ -259,7 +265,10 @@ function waitForScan (postedAt) {
 
 /**
  * Chooses to update the dedicated PERF TEST guide, found with the page's
- * own title search, or to make it when there is none yet.
+ * own title search, or to make it when there is none yet. Gives up when the
+ * search fails, rather than making a duplicate guide the UI can't delete.
+ * A guide made so recently that search hasn't indexed it can still be
+ * duplicated: the page's search can't tell that apart from no guide.
  *
  * @returns {string | null} The guide id being updated, or null for a new
  *   guide. Undefined when the choice failed.
@@ -273,10 +282,17 @@ function chooseGuide () {
   const res = getPage(`${PAGES.newOrUpdate}?${query}`, step('find_guide'))
   const doc = htmlOf(res)
 
-  check(res, {
+  const searched = check(res, {
     'guide search on the new-or-update page returns 200': (r) =>
-      r.status === 200
+      r.status === 200,
+    'guide search on the new-or-update page is available': () =>
+      Boolean(doc) && !normaliseText(doc.find('form').text())
+        .includes(SEARCH_UNAVAILABLE)
   })
+
+  if (!searched) {
+    return undefined
+  }
 
   const radios = doc ? doc.find('input[name="guideId"]').toArray() : []
   const existing = radios.find((radio) => {
@@ -403,6 +419,7 @@ function convert () {
  * @param {string} token - The token in the version's title.
  * @param {string | null} guideId - The guide updated, if known.
  * @param {number} convertedAt - When conversion completed.
+ * @returns {boolean} Whether search showed the new version in time.
  */
 function waitUntilSearchable (token, guideId, convertedAt) {
   const query = encodeURIComponent(UPLOAD_GUIDE_TITLE)
@@ -426,43 +443,57 @@ function waitUntilSearchable (token, guideId, convertedAt) {
   if (found) {
     uploadTimeToSearchable.add(Date.now() - convertedAt)
   }
+
+  return found
 }
 
 /**
- * One upload, from the form to search finding the new version.
+ * The upload's steps, stopping at the first that fails.
+ *
+ * @returns {boolean} Whether search found the new version.
  */
-function uploadGuide () {
+function runUpload () {
   if (!ensureSignedIn()) {
-    return
+    return false
   }
 
   const token = `k6run${Date.now().toString(36)}${exec.vu.idInTest}`
 
   const postedAt = group('Upload the document', uploadFile)
   if (!postedAt || !group('Wait for the scan', () => waitForScan(postedAt))) {
-    return
+    return false
   }
 
   const guideId = group('Choose the guide to update', chooseGuide)
   if (guideId === undefined) {
-    return
+    return false
   }
 
   const answered = group('Answer the details', () =>
     answerDetails(`${UPLOAD_GUIDE_TITLE} ${token}`)
   )
   if (!answered) {
-    return
+    return false
   }
 
   const convertedAt = group('Convert the document', convert)
   if (!convertedAt) {
-    return
+    return false
   }
 
-  group('Wait until search finds it', () =>
+  return group('Wait until search finds it', () =>
     waitUntilSearchable(token, guideId, convertedAt)
   )
+}
+
+/**
+ * One upload, from the form to search finding the new version. Records
+ * every upload started and whether it got that far, so an upload that
+ * stops early still counts against upload_completed.
+ */
+function uploadGuide () {
+  uploadStarted.add(1)
+  uploadCompleted.add(runUpload())
 }
 
 export { assertUploadReady, uploadGuide }

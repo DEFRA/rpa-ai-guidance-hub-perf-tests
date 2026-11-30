@@ -5,9 +5,14 @@
  * its session. Pinned guides aren't reopened here; morning-arrival does
  * that.
  *
+ * Smoke follows a fixed plan instead of chance, so one run always covers a
+ * known-positive search, a no-result search, a search in a guide, and
+ * opening both a section result and a guide result.
+ *
  * @module switcher
  */
 import { check, group } from 'k6'
+import exec from 'k6/execution'
 
 import { openGuide } from '../lib/guide.js'
 import { headingCount, listedGuides } from '../lib/pages.js'
@@ -18,6 +23,7 @@ import {
   tagged,
   thinkTime
 } from '../lib/requests.js'
+import { IS_SMOKE } from '../lib/config.js'
 import { pickTerm, searchGuide, searchGuides } from '../lib/search.js'
 import { ensureSignedIn, getPage } from '../lib/session.js'
 import {
@@ -27,6 +33,18 @@ import {
   SEARCHES_PER_SWITCH_MIN,
   SECTION_OPEN_SHARE
 } from '../lib/settings.js'
+
+// Smoke's switches, one plan each: whether to check recently opened guides,
+// the searches in order, then which kind of result to open. `inGuide`
+// searches within a guide the previous search found, with the same term.
+const SMOKE_PLANS = [
+  {
+    recentlyOpened: true,
+    searches: [{ kind: 'heading' }, { inGuide: true }],
+    open: 'section'
+  },
+  { searches: [{ kind: 'noResult' }, { kind: 'title' }], open: 'guide' }
+]
 
 /**
  * Opens the Recently opened page from the side navigation.
@@ -82,43 +100,66 @@ function linkParams (href) {
 
 /**
  * Runs the iteration's searches. A later search sometimes looks inside a
- * guide the first one found, as "See all matches in this guide" does.
+ * guide an earlier search of all guides found, as "See all matches in this
+ * guide" does.
  *
  * @param {object[]} terms - Terms from setup().
  * @param {Map<string, object>} guidesById - Reader guides.
- * @returns {ReturnType<typeof searchGuides> | null} The last results that
- *   had guides to open, if any.
+ * @param {{ kind?: string, inGuide?: boolean }[]} [planned] - Smoke's fixed
+ *   searches. Without it, the number and kind of searches are random.
+ * @returns {ReturnType<typeof searchGuides> | null} The last results, of
+ *   either kind, that had guides to open, if any.
  */
-function runSearches (terms, guidesById) {
-  const searches = randomInt(SEARCHES_PER_SWITCH_MIN, SEARCHES_PER_SWITCH_MAX)
-  let last = null
+function runSearches (terms, guidesById, planned) {
+  const searches = planned
+    ? planned.length
+    : randomInt(SEARCHES_PER_SWITCH_MIN, SEARCHES_PER_SWITCH_MAX)
+  const hasOpenable = (found) => {
+    const { guideLinks, sectionLinks } = openableLinks(found, guidesById)
+    return guideLinks.length + sectionLinks.length > 0
+  }
+
+  // lastAll is where a search in a guide picks its guide and term from;
+  // shown is the last page the user saw with something to open.
+  let lastAll = null
+  let shown = null
 
   for (let index = 0; index < searches; index++) {
     if (index > 0) {
       thinkTime()
     }
 
-    const sectionLinks = last
-      ? openableLinks(last.found, guidesById).sectionLinks
+    const plan = planned ? planned[index] : {}
+    const sectionLinks = lastAll
+      ? openableLinks(lastAll.found, guidesById).sectionLinks
       : []
+    const inGuide = planned
+      ? plan.inGuide === true
+      : Math.random() < GUIDE_SEARCH_SHARE
 
-    if (sectionLinks.length > 0 && Math.random() < GUIDE_SEARCH_SHARE) {
+    if (sectionLinks.length > 0 && inGuide) {
       const guideId = randomItem(sectionLinks).guideId
-      group('Search in a guide', () => searchGuide(last.entry, guideId))
+      const inGuide = group('Search in a guide', () =>
+        searchGuide(lastAll.entry, guideId)
+      )
+
+      if (hasOpenable(inGuide)) {
+        shown = inGuide
+      }
+
       continue
     }
 
-    const entry = pickTerm(terms)
+    const entry = pickTerm(terms, plan.kind)
     const found = group('Search all guides', () => searchGuides(entry))
-    const { guideLinks, sectionLinks: sections } =
-      openableLinks(found, guidesById)
 
-    if (guideLinks.length + sections.length > 0) {
-      last = { entry, found }
+    if (hasOpenable(found)) {
+      lastAll = { entry, found }
+      shown = found
     }
   }
 
-  return last && last.found
+  return shown
 }
 
 /**
@@ -127,13 +168,16 @@ function runSearches (terms, guidesById) {
  *
  * @param {ReturnType<typeof searchGuides> | null} found - Results.
  * @param {Map<string, object>} guidesById - Reader guides.
+ * @param {'section' | 'guide'} [planned] - Smoke's fixed choice.
  */
-function openResult (found, guidesById) {
+function openResult (found, guidesById, planned) {
   const { guideLinks, sectionLinks } = found
     ? openableLinks(found, guidesById)
     : { guideLinks: [], sectionLinks: [] }
 
-  const preferSection = Math.random() < SECTION_OPEN_SHARE
+  const preferSection = planned
+    ? planned === 'section'
+    : Math.random() < SECTION_OPEN_SHARE
   const pool = (preferSection && sectionLinks.length) || !guideLinks.length
     ? sectionLinks
     : guideLinks
@@ -162,17 +206,24 @@ function switcher (data) {
   }
 
   const guidesById = new Map(data.guides.map((guide) => [guide.id, guide]))
+  const plan = IS_SMOKE
+    ? SMOKE_PLANS[exec.vu.iterationInScenario % SMOKE_PLANS.length]
+    : null
 
-  if (Math.random() < RECENTLY_OPENED_SHARE) {
+  const recentlyOpened = plan
+    ? plan.recentlyOpened === true
+    : Math.random() < RECENTLY_OPENED_SHARE
+
+  if (recentlyOpened) {
     group('Check recently opened guides', openRecentlyOpened)
     thinkTime()
   }
 
-  const found = runSearches(data.terms, guidesById)
+  const found = runSearches(data.terms, guidesById, plan && plan.searches)
 
   thinkTime()
 
-  openResult(found, guidesById)
+  openResult(found, guidesById, plan && plan.open)
 }
 
 export { switcher }

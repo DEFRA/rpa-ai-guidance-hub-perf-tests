@@ -18,6 +18,10 @@ import {
   SWITCH_INTERVAL_S,
   THINK_TIME_MAX_S,
   THINK_TIME_MIN_S,
+  UPLOAD_POLL_INTERVAL_S,
+  UPLOAD_POLL_TIMEOUT_S,
+  UPLOAD_SEARCH_POLL_INTERVAL_S,
+  UPLOAD_SEARCHABLE_TIMEOUT_S,
   UPLOAD_WAIT_ALLOWANCE_S,
   VU_HEADROOM,
   WORKING_DAY_S
@@ -96,7 +100,23 @@ const SINGLE_GUIDE_S = iterationSeconds(1, 2)
 
 // The upload form, file, 2 new-or-update pages, 2 form pages each posted,
 // check answers and convert, with a think before each answer.
-const UPLOAD_S = iterationSeconds(7, 12, UPLOAD_WAIT_ALLOWANCE_S)
+const UPLOAD_THINKS = 7
+const UPLOAD_STEPS = 12
+
+const UPLOAD_S = iterationSeconds(
+  UPLOAD_THINKS, UPLOAD_STEPS, UPLOAD_WAIT_ALLOWANCE_S
+)
+
+// The longest an upload can take: every think at its longest, and the scan,
+// the conversion and search each waited on until they time out, plus the
+// poll that crosses each deadline. The upload scenario's gracefulStop, so
+// the run doesn't cut off its last upload.
+const UPLOAD_MAX_S = Math.ceil(
+  UPLOAD_THINKS * THINK_TIME_MAX_S +
+  UPLOAD_STEPS * STEP_ALLOWANCE_S +
+  2 * (UPLOAD_POLL_TIMEOUT_S + UPLOAD_POLL_INTERVAL_S) +
+  UPLOAD_SEARCHABLE_TIMEOUT_S + UPLOAD_SEARCH_POLL_INTERVAL_S
+)
 
 /**
  * VUs to hold ready for a rate: Little's law (rate × time in the system),
@@ -129,6 +149,7 @@ export {
   SINGLE_GUIDE_S,
   SWITCHER_S,
   switchesPerHour,
+  UPLOAD_MAX_S,
   UPLOAD_S,
   vusFor
 }

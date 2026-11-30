@@ -10,6 +10,12 @@ import { parseHTML } from 'k6/html'
 import { baseUrl, httpParams } from './config.js'
 import { THINK_TIME_MAX_S, THINK_TIME_MIN_S } from './settings.js'
 
+// A `phase` tag keeps setup's work out of the journeys' thresholds. Every
+// scenario carries the load tag; checks that setup() and teardown() run
+// carry the setup tag, as k6 gives them no scenario tags.
+const LOAD_TAGS = { phase: 'load' }
+const SETUP_TAGS = { phase: 'setup' }
+
 /**
  * Request parameters with the shared timeout, a `name` tag (one per URL
  * pattern) and a `type` tag (the plan's request types).
@@ -136,11 +142,13 @@ function thinkTime () {
 
 export {
   htmlOf,
+  LOAD_TAGS,
   normaliseText,
   pathOf,
   randomBetween,
   randomInt,
   randomItem,
+  SETUP_TAGS,
   tagged,
   textOf,
   thinkTime,

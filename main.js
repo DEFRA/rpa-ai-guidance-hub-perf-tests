@@ -8,14 +8,12 @@
 import { PROFILE } from './tests/lib/config.js'
 import { discoverGuides } from './tests/lib/guide-discovery.js'
 import { pinGuides, unpinGuides } from './tests/lib/pins.js'
-import {
-  termsFromGuides,
-  warnOfUnsearchableGuides
-} from './tests/lib/search.js'
+import { searchableGuides, termsFromGuides } from './tests/lib/search.js'
 import { signIn } from './tests/lib/session.js'
 import { PINNED_GUIDES_ON_ARRIVAL } from './tests/lib/settings.js'
 import { buildHandleSummary } from './tests/lib/summary.js'
 import { profileOptions } from './tests/profiles/index.js'
+import { UPLOAD_SCENARIO } from './tests/profiles/thresholds.js'
 import { morningArrival } from './tests/scenarios/morning-arrival.js'
 import { singleGuide } from './tests/scenarios/single-guide.js'
 import { switcher } from './tests/scenarios/switcher.js'
@@ -26,21 +24,21 @@ import {
 
 const options = profileOptions(PROFILE)
 
-if (options.scenarios.upload_guide) {
+if (options.scenarios[UPLOAD_SCENARIO]) {
   assertUploadReady()
 }
 
 /**
- * Finds the guides, warns of any search can't find, builds search terms
- * and pins the guides morning-arrival opens. Returns no session: each
- * virtual user signs in for itself.
+ * Finds the guides, checks search finds enough of them, builds search
+ * terms from those it finds and pins the guides morning-arrival opens.
+ * Returns no session: each virtual user signs in for itself.
  *
  * @returns {{ guides: object[], terms: object[], pinnedIds: string[],
  *   pinnedByRun: string[] }} Data for the journeys and teardown().
  */
 function setup () {
   const guides = discoverGuides()
-  warnOfUnsearchableGuides(guides)
+  const searchable = searchableGuides(guides)
 
   const pinnedIds = guides
     .slice(0, PINNED_GUIDES_ON_ARRIVAL)
@@ -49,7 +47,7 @@ function setup () {
 
   return {
     guides: guides.map(({ id, title, sections }) => ({ id, title, sections })),
-    terms: termsFromGuides(guides),
+    terms: termsFromGuides(searchable),
     pinnedIds,
     pinnedByRun
   }

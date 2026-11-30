@@ -34,6 +34,12 @@ const SWITCH_INTERVAL_S = numberSetting('SWITCH_INTERVAL_S', 240, { min: 10 })
 const SOAK_ACTIVE_SHARE = shareSetting('SOAK_ACTIVE_SHARE', 0.5)
 const LUNCH_BUMP = numberSetting('LUNCH_BUMP', 1.5, { min: 1 })
 
+// The plan soaks for 1–2 hours; 30 min is our default, a shortened window
+// for watching readers beside uploads. Longer runs stretch the day's holds.
+const SOAK_DURATION_S = numberSetting(
+  'SOAK_DURATION_S', 1800, { min: 1800, max: 7200, integer: true }
+)
+
 const SEARCHES_PER_SWITCH_MIN = numberSetting(
   'SEARCHES_PER_SWITCH_MIN', 1, { min: 1, max: 10, integer: true }
 )
@@ -71,6 +77,11 @@ const MIN_GUIDES = numberSetting(
     : PINNED_GUIDES_ON_ARRIVAL,
   { min: PINNED_GUIDES_ON_ARRIVAL, integer: true }
 )
+
+// Share of the guides that search must find by title before the load
+// starts. Searches use terms from those guides only, so they can expect
+// results.
+const MIN_SEARCHABLE_SHARE = shareSetting('MIN_SEARCHABLE_SHARE', 1)
 
 // Our choices, not the plan's: how switchers mix their searches and opens.
 const NO_RESULT_TERM_SHARE = shareSetting('NO_RESULT_TERM_SHARE', 0.1)
@@ -120,6 +131,7 @@ export {
   LAUNCH_USERS,
   LUNCH_BUMP,
   MIN_GUIDES,
+  MIN_SEARCHABLE_SHARE,
   MORNING_SIGN_IN_SHARE,
   MORNING_WINDOW_S,
   NO_RESULT_TERM_SHARE,
@@ -131,6 +143,7 @@ export {
   SINGLE_GUIDE_WEIGHT,
   SMOKE_UPLOAD,
   SOAK_ACTIVE_SHARE,
+  SOAK_DURATION_S,
   STEP_ALLOWANCE_S,
   SWITCH_INTERVAL_S,
   SWITCHER_WEIGHT,

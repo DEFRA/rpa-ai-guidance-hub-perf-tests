@@ -33,6 +33,21 @@ function guidePath (guideId, { q, section } = {}) {
 }
 
 /**
+ * How a guide was opened, for the `guide_open` tag.
+ *
+ * @param {string} [q] - Words searched for.
+ * @param {string} [section] - Section opened at.
+ * @returns {'section' | 'with_search' | 'plain'} The kind of open.
+ */
+function openKind (q, section) {
+  if (section) {
+    return 'section'
+  }
+
+  return q ? 'with_search' : 'plain'
+}
+
+/**
  * Fetches all of a guide's images at once, as a browser scrolling the whole
  * guide would.
  *
@@ -70,11 +85,12 @@ function fetchImages (images) {
  */
 function openGuide (guide, { q, section } = {}) {
   const name = q ? 'guide_page_with_search' : 'guide_page'
+  const openedAt = { guide_open: openKind(q, section) }
   const started = Date.now()
 
   const res = getPage(
     guidePath(guide.id, { q, section }),
-    tagged(name, 'guide', { responseType: 'text' })
+    tagged(name, 'guide', { responseType: 'text', tags: openedAt })
   )
   const doc = htmlOf(res)
   const page = guidePage(doc, guide.id)
@@ -97,9 +113,7 @@ function openGuide (guide, { q, section } = {}) {
 
   fetchImages(page.images)
 
-  guideFullLoad.add(Date.now() - started, {
-    guide_open: q ? 'with_search' : 'plain'
-  })
+  guideFullLoad.add(Date.now() - started, openedAt)
 
   fetchStaticAssets(doc)
 

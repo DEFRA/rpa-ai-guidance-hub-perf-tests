@@ -1,12 +1,16 @@
 /**
- * Pass or fail thresholds, from the plan's targets table. Page and image
- * requests on their own are report-only; guide_full_load carries the
- * guide-open target, so a slow part shows without failing the run twice.
- * Search's target also applies to each kind of term, as common words cost
- * more than rare ones.
+ * Pass or fail thresholds, from the plan's targets table. The guide-open
+ * target applies to the guide page request, as the team decided (discovery
+ * §12, question 8). Images have no target yet, and guide_full_load (page
+ * plus images) is report-only. Search's target also applies to each kind of
+ * term, as common words cost more than rare ones.
+ *
+ * The overall targets count only the scenarios' work (`phase:load`), so
+ * setup()'s discovery can't move them. Setup's own checks must all pass.
  *
  * @module thresholds
  */
+import { LOAD_TAGS, SETUP_TAGS } from '../lib/requests.js'
 import { TERM_KINDS } from '../lib/search.js'
 
 const OVERALL = { p95: 1000, p99: 2000 }
@@ -18,6 +22,9 @@ const GUIDE_OPEN = { p95: 800, p99: 1500 }
 const ERROR_RATE = 0.01
 const GUIDE_ERROR_RATE = 0.001
 const CHECK_PASS_RATE = 0.99
+
+// The upload scenario's name in the profiles.
+const UPLOAD_SCENARIO = 'upload_guide'
 
 // Long enough for a ramp to collect meaningful samples before an abort.
 const ABORT_DELAY = '1m'
@@ -52,6 +59,18 @@ function searchByTermKind () {
 }
 
 /**
+ * A metric's name filtered to a tag, for a threshold's key.
+ *
+ * @param {string} metric - The metric.
+ * @param {object} tags - One tag and its value.
+ * @returns {string} The key, such as `checks{phase:load}`.
+ */
+function scoped (metric, tags) {
+  const [[key, value]] = Object.entries(tags)
+  return `${metric}{${key}:${value}}`
+}
+
+/**
  * Wraps expressions so they stop the run when crossed.
  *
  * @param {string[]} expressions - Threshold expressions.
@@ -71,35 +90,46 @@ function aborting (expressions) {
  * @param {object} [options] - Options.
  * @param {boolean} [options.abortOnFail] - Stop the run when a critical
  *   threshold fails: for soak runs.
+ * @param {boolean} [options.withUploads] - The upload scenario runs. Its
+ *   few checks would hide among the readers', so they must all pass, and
+ *   every upload started must end with search finding it.
  * @returns {object} k6 thresholds.
  */
-function thresholds ({ abortOnFail = false } = {}) {
+function thresholds ({ abortOnFail = false, withUploads = false } = {}) {
   const critical = abortOnFail ? aborting : (expressions) => expressions
 
-  const perName = (names, target, errorRate) => Object.fromEntries(
-    names.flatMap((name) => [
+  const perName = (names, target, errorRate, wrap = (e) => e) =>
+    Object.fromEntries(names.flatMap((name) => [
       ...(target
-        ? [[`http_req_duration{name:${name}}`, durations(target)]]
+        ? [[`http_req_duration{name:${name}}`, wrap(durations(target))]]
         : []),
       [`http_req_failed{name:${name}}`, [`rate<${errorRate}`]]
-    ])
-  )
+    ]))
 
   return {
-    http_req_duration: durations(OVERALL),
-    http_req_failed: critical([`rate<${ERROR_RATE}`]),
-    checks: critical([`rate>${CHECK_PASS_RATE}`]),
+    [scoped('http_req_duration', LOAD_TAGS)]: durations(OVERALL),
+    [scoped('http_req_failed', LOAD_TAGS)]: critical([`rate<${ERROR_RATE}`]),
+    [scoped('checks', LOAD_TAGS)]: critical([`rate>${CHECK_PASS_RATE}`]),
+    [scoped('checks', SETUP_TAGS)]: ['rate==1.0'],
+    ...(withUploads
+      ? {
+          [`checks{scenario:${UPLOAD_SCENARIO}}`]: ['rate==1.0'],
+          upload_completed: ['rate==1.0']
+        }
+      : {}),
     dropped_iterations: ['count<1'],
-    guide_full_load: critical(durations(GUIDE_OPEN)),
     ...perName(['sign_in'], SIGN_IN, ERROR_RATE),
     ...perName(['hub', 'hub_pinned', 'hub_recently_opened'], HUB, ERROR_RATE),
     ...perName(['hub_search', 'guide_search'], SEARCH, ERROR_RATE),
     ...searchByTermKind(),
     ...perName(
-      ['guide_page', 'guide_page_with_search'], null, GUIDE_ERROR_RATE
+      ['guide_page', 'guide_page_with_search'],
+      GUIDE_OPEN,
+      GUIDE_ERROR_RATE,
+      critical
     ),
     ...perName(['guide_image'], null, ERROR_RATE)
   }
 }
 
-export { thresholds }
+export { scoped, thresholds, UPLOAD_SCENARIO }

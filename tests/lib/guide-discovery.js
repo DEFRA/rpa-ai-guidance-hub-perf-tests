@@ -9,7 +9,7 @@ import { check } from 'k6'
 
 import { TEST_GUIDE_TITLE_PREFIX } from './config.js'
 import { guidePage, headingCount, listedGuides } from './pages.js'
-import { htmlOf, tagged } from './requests.js'
+import { htmlOf, SETUP_TAGS, tagged } from './requests.js'
 import { getPage, signIn } from './session.js'
 import { MIN_GUIDES } from './settings.js'
 
@@ -57,7 +57,7 @@ function readGuide (guide) {
   check(page, {
     'setup: guide page shows the title its hub link had': (p) =>
       p.title === guide.title
-  })
+  }, SETUP_TAGS)
 
   return {
     id: guide.id,

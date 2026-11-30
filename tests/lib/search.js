@@ -1,11 +1,12 @@
 /**
  * Searching all guides (`/hub?q=`) and one guide (`/hub?q=&guide=`).
  *
- * Terms come from the guides found at run time (titles and headings as
- * phrases, heading words on their own), plus committed generic and
- * no-result terms. They give search a realistic mix of costs; checks don't
- * depend on which guides an environment has indexed. Each request is tagged
- * with its term's kind, so search speed can be read per kind.
+ * Terms come from the guides setup() found search can find (titles and
+ * headings as phrases, heading words on their own), plus committed generic
+ * and no-result terms. They give search a realistic mix of costs. Terms from
+ * the guides are known positives: a title must find its own guide, and a
+ * heading or word at least one guide. Each request is tagged with its
+ * term's kind, so search speed can be read per kind.
  *
  * @module search
  */
@@ -13,11 +14,23 @@ import { check } from 'k6'
 import { SharedArray } from 'k6/data'
 
 import { searchResults } from './pages.js'
-import { htmlOf, normaliseText, randomItem, tagged } from './requests.js'
+import {
+  htmlOf,
+  normaliseText,
+  randomItem,
+  SETUP_TAGS,
+  tagged
+} from './requests.js'
 import { getPage } from './session.js'
-import { GENERIC_TERM_SHARE, NO_RESULT_TERM_SHARE } from './settings.js'
+import {
+  GENERIC_TERM_SHARE,
+  MIN_SEARCHABLE_SHARE,
+  NO_RESULT_TERM_SHARE
+} from './settings.js'
 
 const TERM_KINDS = ['title', 'heading', 'word', 'generic', 'noResult']
+
+const COMMITTED_KINDS = new Set(['generic', 'noResult'])
 
 const committedTerms = new SharedArray('search terms', () =>
   JSON.parse(open('../data/search-terms.json'))
@@ -34,19 +47,21 @@ const COMMON_WORDS = new Set([
 const SECTION_NUMBER = /^(?:\d+(?:\.\d+)*\.?\s+)+/
 
 /**
- * Search terms from the guides found on /hub: each title and heading as a
+ * Search terms from guides search can find: each title and heading as a
  * phrase, and the longer heading words on their own. Words that appear only
- * in a title are left out: search doesn't match them alone.
+ * in a title are left out: search doesn't match them alone. A title keeps
+ * its guide's id, so a search for it can check it finds that guide.
  *
- * @param {{ title: string, sections: { title: string }[] }[]} guides -
- *   Guides found by setup().
- * @returns {{ term: string, kind: string }[]} Terms, without repeats.
+ * @param {{ id: string, title: string, sections: { title: string }[] }[]}
+ *   guides - Searchable guides found by setup().
+ * @returns {{ term: string, kind: string, guideId?: string }[]} Terms,
+ *   without repeats.
  */
 function termsFromGuides (guides) {
   const terms = new Map()
-  const add = (term, kind) => {
+  const add = (term, kind, extra = {}) => {
     if (!terms.has(term.toLowerCase())) {
-      terms.set(term.toLowerCase(), { term, kind })
+      terms.set(term.toLowerCase(), { term, kind, ...extra })
     }
   }
 
@@ -56,7 +71,7 @@ function termsFromGuides (guides) {
       .map(normaliseText)
       .filter(Boolean)
 
-    add(guide.title, 'title')
+    add(guide.title, 'title', { guideId: guide.id })
     headings.forEach((heading) => add(heading, 'heading'))
 
     headings
@@ -71,19 +86,24 @@ function termsFromGuides (guides) {
 
 /**
  * Picks a search term: a no-result term, a generic one, or one from the
- * guides, in the shares the settings give.
+ * guides, in the shares the settings give, or of the kind asked for.
  *
  * @param {{ term: string, kind: string }[]} discovered - Terms from setup().
+ * @param {string} [kind] - One of TERM_KINDS, to pick that kind only.
  * @returns {{ term: string, kind: string }} The term.
  */
-function pickTerm (discovered) {
+function pickTerm (discovered, kind) {
   const roll = Math.random()
-  const wanted = roll < NO_RESULT_TERM_SHARE
+  const wanted = kind || (roll < NO_RESULT_TERM_SHARE
     ? 'noResult'
-    : roll < NO_RESULT_TERM_SHARE + GENERIC_TERM_SHARE ? 'generic' : null
+    : roll < NO_RESULT_TERM_SHARE + GENERIC_TERM_SHARE ? 'generic' : null)
 
   if (!wanted) {
     return randomItem(discovered)
+  }
+
+  if (!COMMITTED_KINDS.has(wanted)) {
+    return randomItem(discovered.filter((entry) => entry.kind === wanted))
   }
 
   const committed = []
@@ -94,6 +114,35 @@ function pickTerm (discovered) {
   }
 
   return randomItem(committed)
+}
+
+/**
+ * Checks a search for a term from the guides found what that term must
+ * find: its own guide for a title, at least one guide otherwise. A
+ * no-result term must find nothing; a generic one may find anything.
+ *
+ * @param {ReturnType<typeof searchResults>} found - What the page showed.
+ * @param {{ term: string, kind: string, guideId?: string }} entry - The
+ *   term searched for.
+ */
+function checkFound (found, entry) {
+  if (entry.kind === 'title') {
+    check(found, {
+      'search for a guide\'s title lists that guide': (f) =>
+        f.links.some((link) => link.guideId === entry.guideId)
+    })
+  } else if (entry.kind === 'heading' || entry.kind === 'word') {
+    check(found, {
+      'search for words from a searchable guide finds at least one guide':
+        (f) => f.count > 0 && f.links.length > 0
+    })
+  } else if (entry.kind === 'noResult') {
+    check(found, {
+      'search for a no-result term says no guides have it': (f) =>
+        f.count === 0 &&
+        f.noResultsHeading === `There are no guides with ‘${entry.term}’`
+    })
+  }
 }
 
 /**
@@ -117,13 +166,7 @@ function searchGuides (entry) {
     'search says how many guides it found': () => found.count !== null
   })
 
-  if (entry.kind === 'noResult') {
-    check(found, {
-      'search for a no-result term says no guides have it': (f) =>
-        f.count === 0 &&
-        f.noResultsHeading === `There are no guides with ‘${entry.term}’`
-    })
-  }
+  checkFound(found, entry)
 
   return found
 }
@@ -158,21 +201,27 @@ function searchGuide (entry, guideId) {
 }
 
 /**
- * Logs, once, any guide that a search for its own title doesn't find. Index
- * coverage differs between environments, so this warns rather than fails.
+ * The guides a search for their own title finds, for setup(). Logs any it
+ * doesn't, and fails the run when too few are found: with an empty or
+ * partial index the load would skip result pages, guide searches and
+ * opening guides from results.
  *
  * @param {{ id: string, title: string }[]} guides - Guides found by setup().
+ * @returns {{ id: string, title: string }[]} The guides search finds.
+ * @throws {Error} If fewer than MIN_SEARCHABLE_SHARE of them are found.
  */
-function warnOfUnsearchableGuides (guides) {
-  const missing = guides.filter((guide) => {
+function searchableGuides (guides) {
+  const searchable = guides.filter((guide) => {
     const res = getPage(
       `/hub?q=${encodeURIComponent(guide.title)}`,
       tagged('setup_search', 'setup')
     )
 
-    return !searchResults(htmlOf(res)).links
+    return searchResults(htmlOf(res)).links
       .some((link) => link.guideId === guide.id)
   })
+
+  const missing = guides.filter((guide) => !searchable.includes(guide))
 
   if (missing.length > 0) {
     console.warn(
@@ -180,13 +229,29 @@ function warnOfUnsearchableGuides (guides) {
       `title (likely not indexed): ${missing.map((g) => g.id).join(', ')}`
     )
   }
+
+  const covered = check(searchable, {
+    'setup: search finds enough guides by title': (found) =>
+      found.length > 0 &&
+      found.length >= Math.ceil(guides.length * MIN_SEARCHABLE_SHARE)
+  }, SETUP_TAGS)
+
+  if (!covered) {
+    throw new Error(
+      `Search finds ${searchable.length} of ${guides.length} guides by ` +
+      `title; MIN_SEARCHABLE_SHARE is ${MIN_SEARCHABLE_SHARE}. Is the ` +
+      'search index built?'
+    )
+  }
+
+  return searchable
 }
 
 export {
   pickTerm,
+  searchableGuides,
   searchGuide,
   searchGuides,
   TERM_KINDS,
-  termsFromGuides,
-  warnOfUnsearchableGuides
+  termsFromGuides
 }
