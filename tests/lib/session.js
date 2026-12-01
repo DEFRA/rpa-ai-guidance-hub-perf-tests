@@ -27,7 +27,6 @@ const HUB_HEADING = 'RPA Guidance hub'
 
 const SIGN_IN_PAGE = '/'
 
-// The type tag setup's requests carry.
 const SETUP_TYPE = 'setup'
 
 const READER_NAMES = { signIn: 'sign_in', hub: 'hub', hubType: 'hub' }

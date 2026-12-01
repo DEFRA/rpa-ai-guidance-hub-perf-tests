@@ -1,18 +1,12 @@
 #!/bin/sh
-# Runs the k6 suite and publishes its report where the CDP Portal reads it:
-# everything goes in one results directory with index.html at its root, which
-# is copied to RESULTS_OUTPUT_S3_PATH. The exit code is k6's, so failed
-# thresholds fail the run.
-#
-# Arguments are passed to `k6 run`.
+# Runs the k6 suite, publishes the results directory to RESULTS_OUTPUT_S3_PATH
+# for the CDP Portal, and exits with k6's code. Arguments go to `k6 run`.
 
 if [ -z "${ENVIRONMENT:-}" ]; then
   echo "Error: ENVIRONMENT is not set" >&2
   exit 1
 fi
 
-# The CDP Portal passes the chosen profile as PROFILE. The dev orchestrator
-# (rpa-ai-guidance-hub-dev) passes PERF_PROFILE.
 PROFILE=${PERF_PROFILE:-${PROFILE:-smoke}}
 
 echo "run_id: ${RUN_ID:-<none>} in $ENVIRONMENT"
@@ -26,20 +20,16 @@ fi
 
 REPO_LOCATION=$(cd "$(dirname "$0")" && pwd)
 
-# REPORTS_DIR is set by the dev orchestrator to its mounted reports folder.
 RESULTS_DIR=${REPORTS_DIR:-${REPO_LOCATION}/results}
 LOG_DIR="${RESULTS_DIR}/logs"
 LOG_FILE="${LOG_DIR}/k6.log"
 
 mkdir -p "$RESULTS_DIR" "$LOG_DIR"
 
-# A reused results directory (compose.yml's ./results) would otherwise
-# publish an earlier run's report when this run writes none.
+# Stops a reused results directory publishing an earlier run's report.
 rm -f "${RESULTS_DIR}/index.html" "${RESULTS_DIR}/dashboard.html" \
   "${RESULTS_DIR}/summary.json" "${RESULTS_DIR}/junit.xml" "$LOG_FILE"
 
-# index.html comes from handleSummary. k6's web dashboard adds a time-series
-# report as dashboard.html, but skips it on short runs such as smoke.
 export K6_WEB_DASHBOARD="${K6_WEB_DASHBOARD:-true}"
 export K6_WEB_DASHBOARD_EXPORT="${K6_WEB_DASHBOARD_EXPORT:-${RESULTS_DIR}/dashboard.html}"
 
@@ -55,11 +45,8 @@ JSON
 
 echo "Results: $RESULTS_DIR"
 
-# Run k6 in the background, with its output copied to the log through a FIFO,
-# so this script knows k6's PID. When CDP stops the task, the trap passes
-# SIGTERM to k6 alone: k6 stops gracefully and writes its report, and this
-# script carries on to publish it. A pipe into tee would hide k6's PID and its
-# exit code.
+# k6 runs in the background, logging through a FIFO rather than a pipe, so
+# the trap can pass SIGTERM to k6 alone and the report is still published.
 LOG_FIFO=$(mktemp -u)
 mkfifo "$LOG_FIFO"
 
@@ -75,9 +62,8 @@ k6_pid=$!
 
 trap 'echo "Stop requested; asking k6 to finish"; kill -TERM "$k6_pid" 2>/dev/null' TERM INT
 
-# Wait once even if k6 has already exited, so its exit code is kept. wait
-# returns early when a trapped signal arrives, so wait again until k6 has
-# really exited.
+# Wait once even if k6 has exited, to keep its code; a trapped signal ends
+# wait early, so loop until k6 has really exited.
 wait "$k6_pid"
 test_exit_code=$?
 
@@ -100,8 +86,6 @@ if [ ! -f "${RESULTS_DIR}/index.html" ]; then
   [ "$test_exit_code" -eq 0 ] && test_exit_code=1
 fi
 
-# Publish to S3 for the CDP Portal. Empty RESULTS_OUTPUT_S3_PATH skips this,
-# which the dev orchestrator uses to switch publishing off.
 if [ -n "${RESULTS_OUTPUT_S3_PATH:-}" ]; then
   if aws ${S3_ENDPOINT:+--endpoint-url=$S3_ENDPOINT} \
     s3 cp "$RESULTS_DIR" "$RESULTS_OUTPUT_S3_PATH" --recursive; then

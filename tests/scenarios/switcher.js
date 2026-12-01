@@ -34,9 +34,7 @@ import {
   SECTION_OPEN_SHARE
 } from '../lib/settings.js'
 
-// Smoke's switches, one plan each: whether to check recently opened guides,
-// the searches in order, then which kind of result to open. `inGuide`
-// searches within a guide the previous search found, with the same term.
+/** Smoke's switches. `inGuide` reuses the previous search's term and guide. */
 const SMOKE_PLANS = [
   {
     recentlyOpened: true,
@@ -119,8 +117,6 @@ function runSearches (terms, guidesById, planned) {
     return guideLinks.length + sectionLinks.length > 0
   }
 
-  // lastAll is where a search in a guide picks its guide and term from;
-  // shown is the last page the user saw with something to open.
   let lastAll = null
   let shown = null
 

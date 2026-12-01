@@ -127,8 +127,6 @@ const IS_SMOKE = PROFILE === 'smoke'
 
 const TEST_GUIDE_TITLE_PREFIX = 'PERF TEST'
 
-// Swaps the origin of the upload form's action, for runners that can't
-// reach the uploader's browser host (a container on the dev stack).
 const CDP_UPLOADER_BROWSER_URL = (__ENV.CDP_UPLOADER_BROWSER_URL || '')
   .replace(/\/$/, '')
 

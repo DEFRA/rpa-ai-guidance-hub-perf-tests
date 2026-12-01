@@ -43,7 +43,7 @@ const COMMON_WORDS = new Set([
   'which', 'while', 'would', 'should', 'could', 'other', 'under'
 ])
 
-// Headings are numbered "7.", "7.2" or "2 1".
+/** Heading numbers such as "7.", "7.2" or "2 1". */
 const SECTION_NUMBER = /^(?:\d+(?:\.\d+)*\.?\s+)+/
 
 /**

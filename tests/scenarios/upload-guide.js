@@ -48,8 +48,6 @@ const DOCX_TYPE =
 
 const UPLOAD_GUIDE_TITLE = `${TEST_GUIDE_TITLE_PREFIX} k6 upload guide`
 
-// What the new-or-update page shows, with a 200 and no guides, when its
-// search fails.
 const SEARCH_UNAVAILABLE = 'Search is not available at the moment'
 
 const UPLOAD = '/create-guidance/upload-guide'
@@ -67,7 +65,7 @@ const PAGES = {
   converted: `${UPLOAD}/converted`
 }
 
-// open() works only at init and throws for a missing file.
+/** The mock .docx, or null if missing. open() only works at init. */
 const docx = (() => {
   try {
     return open(`../data/${DOCX_NAME}`, 'b')

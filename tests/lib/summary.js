@@ -1,4 +1,3 @@
-// Fetched into /opt/perftest/vendor when the image is built (see Dockerfile).
 import { htmlReport } from '../../vendor/k6-reporter-3.0.4.js'
 import { jUnit, textSummary } from '../../vendor/k6-summary-0.0.2.js'
 

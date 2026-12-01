@@ -11,7 +11,7 @@ import http from 'k6/http'
 import { staticAssets } from './pages.js'
 import { tagged, uiUrl } from './requests.js'
 
-// The guide bundles aren't in the HTML: tiptap-*.js imports them.
+/** Finds the guide bundles, which tiptap-*.js imports rather than the HTML. */
 const MODULE_IMPORT = /(?:from|import)\s*"(\.\/[^"]+\.js)"/g
 
 const MAX_IMPORT_DEPTH = 3

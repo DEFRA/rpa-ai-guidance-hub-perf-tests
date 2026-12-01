@@ -23,10 +23,8 @@ const ERROR_RATE = 0.01
 const GUIDE_ERROR_RATE = 0.001
 const CHECK_PASS_RATE = 0.99
 
-// The upload scenario's name in the profiles.
 const UPLOAD_SCENARIO = 'upload_guide'
 
-// Long enough for a ramp to collect meaningful samples before an abort.
 const ABORT_DELAY = '1m'
 
 /**

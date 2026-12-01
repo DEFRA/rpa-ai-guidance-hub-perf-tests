@@ -39,15 +39,11 @@ import {
 } from './load-model.js'
 import { scoped, thresholds, UPLOAD_SCENARIO } from './thresholds.js'
 
-// The plan holds 30 min; 10 is enough at launch's scale. Sign-ins hold for
-// the same 10 min: the morning window still sets their rate.
+/** The plan holds 30 min; 10 is enough at launch's scale. */
 const SPIKE_RAMP = 2 * 60
 const SPIKE_HOLD = 10 * 60
 const RAMP_DOWN = 2 * 60
 
-// The plan soaks for 1–2 hours. SOAK_DURATION_S (30 min by default) sets
-// the length; the ramps stay fixed and the morning, lunch and afternoon
-// holds share the rest 8 : 6 : 8.
 const SOAK_RAMP = 2 * 60
 const SOAK_BUMP_RAMP = 2 * 60
 const SOAK_S = SOAK_DURATION_S
@@ -64,11 +60,10 @@ const SOAK_AFTERNOON = SOAK_HOLDS_S - SOAK_MORNING - SOAK_LUNCH
 
 const SMOKE_READER_MAX_DURATION = '2m'
 
-// A second switch proves the session lasts from one iteration to the next.
+/** A second switch proves the session outlasts an iteration. */
 const SMOKE_SWITCHES = 2
 
-// Requests smoke's switcher plan must make, so a branch it skipped can't
-// leave its thresholds green with no samples.
+/** Requests smoke must make, so a skipped branch can't pass with no samples. */
 const SMOKE_MUST_REQUEST = Object.fromEntries([
   'name:hub_search,term_kind:title',
   'name:hub_search,term_kind:heading',

@@ -1,26 +1,26 @@
 /**
  * Custom metrics. k6 needs them created in the init context.
  *
+ * - `guide_full_load`: requesting a guide page until its last image loads,
+ *   the plan's "opening a guide (including images)".
+ * - `upload_scan_time`: posting the file until the scan is clean.
+ * - `upload_convert_time`: submitting the answers until conversion ends.
+ * - `upload_time_to_searchable`: conversion until search finds the version.
+ * - `upload_started`, `upload_completed`: every upload started, and whether
+ *   it ended with search finding it. A cut-off upload records only a start.
+ *
  * @module metrics
  */
 import { Counter, Rate, Trend } from 'k6/metrics'
 
-// Wall-clock time from requesting a guide page to its last image loading:
-// the plan's "opening a guide (including images)".
 const guideFullLoad = new Trend('guide_full_load', true)
 
-// Posting the file until the scan is clean.
 const uploadScanTime = new Trend('upload_scan_time', true)
 
-// Submitting the answers until conversion is complete.
 const uploadConvertTime = new Trend('upload_convert_time', true)
 
-// Conversion complete until search finds the new version.
 const uploadTimeToSearchable = new Trend('upload_time_to_searchable', true)
 
-// Every upload started, and whether each one ended with search finding the
-// new version. An upload cut off mid-iteration records only the start, so
-// the two counts show it.
 const uploadStarted = new Counter('upload_started')
 const uploadCompleted = new Rate('upload_completed')
 

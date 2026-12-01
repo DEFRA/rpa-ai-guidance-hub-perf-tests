@@ -83,14 +83,12 @@ function iterationSeconds (thinks, steps, waitS = 0) {
   return thinks * MEAN_THINK_S + steps * STEP_ALLOWANCE_S + waitS
 }
 
-// Sign-in, the Pinned page, then each pinned guide, a think before each
-// step after sign-in.
+/** Sign-in, the Pinned page and each pinned guide, thinking after sign-in. */
 const MORNING_ARRIVAL_S = iterationSeconds(
   1 + PINNED_GUIDES_ON_ARRIVAL, 2 + PINNED_GUIDES_ON_ARRIVAL
 )
 
-// Searches with thinks between them, a think before opening a result, and
-// sometimes the Recently opened page first.
+/** The searches and the result opened, sometimes after Recently opened. */
 const SWITCHER_S = iterationSeconds(
   MEAN_SEARCHES + RECENTLY_OPENED_SHARE,
   MEAN_SEARCHES + 1 + RECENTLY_OPENED_SHARE
@@ -98,8 +96,7 @@ const SWITCHER_S = iterationSeconds(
 
 const SINGLE_GUIDE_S = iterationSeconds(1, 2)
 
-// The upload form, file, 2 new-or-update pages, 2 form pages each posted,
-// check answers and convert, with a think before each answer.
+/** Form, file, 2 new-or-update pages, 2 posted forms, check and convert. */
 const UPLOAD_THINKS = 7
 const UPLOAD_STEPS = 12
 
@@ -107,10 +104,7 @@ const UPLOAD_S = iterationSeconds(
   UPLOAD_THINKS, UPLOAD_STEPS, UPLOAD_WAIT_ALLOWANCE_S
 )
 
-// The longest an upload can take: every think at its longest, and the scan,
-// the conversion and search each waited on until they time out, plus the
-// poll that crosses each deadline. The upload scenario's gracefulStop, so
-// the run doesn't cut off its last upload.
+/** The longest an upload can take, every wait timing out: its gracefulStop. */
 const UPLOAD_MAX_S = Math.ceil(
   UPLOAD_THINKS * THINK_TIME_MAX_S +
   UPLOAD_STEPS * STEP_ALLOWANCE_S +
