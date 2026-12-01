@@ -27,12 +27,15 @@ const HUB_HEADING = 'RPA Guidance hub'
 
 const SIGN_IN_PAGE = '/'
 
+// The type tag setup's requests carry.
+const SETUP_TYPE = 'setup'
+
 const READER_NAMES = { signIn: 'sign_in', hub: 'hub', hubType: 'hub' }
 
 const SETUP_NAMES = {
   signIn: 'setup_sign_in',
   hub: 'setup_hub',
-  hubType: 'setup'
+  hubType: SETUP_TYPE
 }
 
 let signedIn = false
@@ -133,7 +136,9 @@ function sentToSignIn (res) {
 
 /**
  * GETs a signed-in UI page without following redirects. If the page sends
- * the user to sign in, signs in again and retries once.
+ * the user to sign in, signs in again and retries once. A setup request
+ * (type `setup`) signs in again as setup does, so the retry stays out of
+ * the journeys' metrics.
  *
  * @param {string} path - Path or absolute UI URL.
  * @param {object} params - Request parameters from `tagged()`.
@@ -147,9 +152,11 @@ function getPage (path, params) {
     return res
   }
 
-  signInAgain.add(1)
+  const setup = params.tags?.type === SETUP_TYPE
 
-  if (!signIn().ok) {
+  signInAgain.add(1, setup ? SETUP_TAGS : undefined)
+
+  if (!signIn({ setup }).ok) {
     return res
   }
 

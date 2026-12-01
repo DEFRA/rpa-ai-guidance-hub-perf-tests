@@ -139,12 +139,12 @@ function runSearches (terms, guidesById, planned) {
 
     if (sectionLinks.length > 0 && inGuide) {
       const guideId = randomItem(sectionLinks).guideId
-      const inGuide = group('Search in a guide', () =>
+      const scoped = group('Search in a guide', () =>
         searchGuide(lastAll.entry, guideId)
       )
 
-      if (hasOpenable(inGuide)) {
-        shown = inGuide
+      if (hasOpenable(scoped)) {
+        shown = scoped
       }
 
       continue

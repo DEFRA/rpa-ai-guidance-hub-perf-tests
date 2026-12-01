@@ -49,7 +49,7 @@ Every request goes to the UI, except the upload journey's one browser POST to cd
 | `single-guide` | `/hub`, then open one guide and stay (an open guide makes no requests) | Once per virtual user |
 | `upload-guide` | An editor uploads `tests/data/mock-guide.docx`, answers the details and converts it, then waits for search to show the new version | Once per virtual user |
 
-- Virtual users keep their cookie jar between iterations (`noCookiesReset: true`; k6 empties it each iteration by default). Any page that redirects to `/` makes the virtual user sign in again (counted in `sign_in_again`). Smoke requires none; under load, a count above 0 means the UI lost sessions.
+- Virtual users keep their cookie jar between iterations (`noCookiesReset: true`; k6 empties it each iteration by default). Any page that redirects to `/` makes the virtual user sign in again (counted in `sign_in_again`; setup's own are tagged `phase:setup`). Smoke requires none in its journeys; under load, a count above 0 means the UI lost sessions.
 - **Opening a guide** fetches the page, then **all** of its images in parallel, every time: a cold-cache worst case. Static files (CSS, app JS, logo, guide JS bundles) are fetched once per virtual user.
 - **Guides are found at run time.** `setup()` signs in, clears any hub filter with the page's own link, checks the "N guides" heading matches the links, and opens each guide for its section headings. Guides titled `PERF TEST…` are left out. No guide titles are committed.
 - **Search terms** are the titles and headings of guides search can find, as phrases, single words from those headings, and `tests/data/search-terms.json` (generic and no-result terms). They give search a realistic mix of costs.

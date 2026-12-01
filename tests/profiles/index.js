@@ -284,7 +284,7 @@ function smoke () {
       ...thresholds({ withUploads: SMOKE_UPLOAD }),
       [scoped('checks', LOAD_TAGS)]: ['rate==1.0'],
       [scoped('http_req_failed', LOAD_TAGS)]: ['rate==0'],
-      sign_in_again: ['count==0'],
+      [scoped('sign_in_again', LOAD_TAGS)]: ['count==0'],
       ...SMOKE_MUST_REQUEST
     }
   }
