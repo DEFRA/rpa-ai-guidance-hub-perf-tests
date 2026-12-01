@@ -1,7 +1,5 @@
-node_modules
-Dockerfile
-.git
-.github
-.husky
-jmeter.log
-reports/
+# Allow-list: only what the image copies is sent to the build.
+*
+!main.js
+!entrypoint.sh
+!tests/

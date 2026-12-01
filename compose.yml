@@ -1,10 +1,13 @@
+# Standalone run: the suite plus LocalStack as the S3 bucket it publishes to,
+# against Hub services already running on the host. To run against the whole
+# stack, use rpa-ai-guidance-hub-dev (`uv run task perf`) instead.
 services:
   development:
     build: .
     volumes:
-      - ./reports:/opt/perftest/reports
+      - ./results:/opt/perftest/results
     depends_on:
-      service:
+      localstack:
         condition: service_healthy
     env_file:
       - 'compose/aws.env'
@@ -12,9 +15,12 @@ services:
       S3_ENDPOINT: 'http://localstack:4566'
       RESULTS_OUTPUT_S3_PATH: 's3://test-results'
       ENVIRONMENT: local
-      SERVICE_ENDPOINT: localhost
-      SERVICE_PORT: 3000
-      SERVICE_URL_SCHEME: http
+      PROFILE: ${PROFILE:-smoke}
+      UI_BASE_URL: ${UI_BASE_URL:-http://host.docker.internal:3000}
+      API_BASE_URL: ${API_BASE_URL:-http://host.docker.internal:8085}
+      SEARCH_BASE_URL: ${SEARCH_BASE_URL:-http://host.docker.internal:8086}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     networks:
       - performance-tests
 
@@ -22,14 +28,12 @@ services:
     image: localstack/localstack:4.3.0
     ports:
       - '4566:4566' # LocalStack Gateway
-      - '4510-4559:4510-4559' # external services port range
     restart: always
     env_file:
       - 'compose/aws.env'
     environment:
-      DEBUG: ${DEBUG:-1}
-      LS_LOG: WARN # Localstack DEBUG Level
-      SERVICES: s3, sqs, sns
+      LS_LOG: WARN
+      SERVICES: s3
       LOCALSTACK_HOST: 127.0.0.1
     volumes:
       - '${TMPDIR:-/tmp}/localstack:/var/lib/localstack'
@@ -42,41 +46,6 @@ services:
     networks:
       - performance-tests
 
-  redis:
-    image: redis:7.2.3-alpine3.18
-    ports:
-      - '6379:6379'
-    restart: always
-    networks:
-      - performance-tests
-
-  service:
-    # replace service-name with the name of your service being performace tested
-    image: defradigital/service-name:${SERVICE_VERSION:-latest}
-    ports:
-      - '3000:3000'
-    links:
-      - 'localstack:localstack'
-      - 'redis:redis'
-    depends_on:
-      localstack:
-        condition: service_healthy
-    env_file:
-      - 'compose/aws.env'
-    environment:
-      PORT: 3000
-      NODE_ENV: development
-      REDIS_HOST: redis
-      USE_SINGLE_INSTANCE_CACHE: true
-    healthcheck:
-      test: ['CMD', 'curl', 'localhost:3000/health']
-      interval: 5s
-      start_period: 5s
-      retries: 3
-    networks:
-      - performance-tests
-
 networks:
   performance-tests:
     driver: bridge
-
