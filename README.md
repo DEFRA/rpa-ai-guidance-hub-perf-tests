@@ -10,6 +10,7 @@ Standards for writing the tests are in the Claude Code skill at [.claude/skills/
 - [How the rates are worked out](#how-the-rates-are-worked-out)
 - [Thresholds](#thresholds)
 - [Data each journey needs](#data-each-journey-needs)
+- [Sign-in](#sign-in)
 - [Limits of the single mock user](#limits-of-the-single-mock-user)
 - [Configuration](#configuration)
 - [Layout](#layout)
@@ -112,9 +113,18 @@ From the plan's targets table. Every request has a `name` tag (one per URL patte
 - **Mock document:** the upload journey sends `tests/data/mock-guide.docx`, a made-up guide (a title, 3 sections of 2 subsections each, and bullet lists) with no real guidance or personal data. Without it, `soak-launch` (and `smoke` with `SMOKE_UPLOAD=true`) stops at start-up with "add tests/data/mock-guide.docx". Don't commit any other .docx.
 - **Discovery notes and HAR files** live in the [dev orchestrator](https://github.com/DEFRA/rpa-ai-guidance-hub-dev), under `docs/perf-tests/`. The HAR files hold real guide content and session cookies, so they are git-ignored there. Only `docs/perf-tests/har/README.md` is tracked.
 
+## Sign-in
+
+Every virtual user signs in with `GET /login`, which answers at once with a redirect to `/hub` and a session cookie. Which user it signs in depends on where the UI runs:
+
+- **Locally** the UI runs with `AUTH_PROVIDER=local` and signs in its dev user, `dev-user-123`.
+- **On perf-test** the UI uses Entra, which k6 can't complete. When `/login` carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret` header, the UI signs in its perf test user, `perf-test-user`, instead. This only works when the UI has the same secret, which is set on perf-test only. A wrong value sends the request on to Entra, so the sign-in checks fail.
+
+This is a stopgap until there is an Entra stub. The run stops at start-up if `ENVIRONMENT` is `perf-test` and `PERF_TEST_SIGN_IN_SECRET` is not set. Set the same value (at least 32 characters, for example from `openssl rand -base64 48`) as a CDP Portal secret in two places: on the UI in perf-test, and on this suite.
+
 ## Limits of the single mock user
 
-The mock sign-in is one user, `dev-user-123`, with `Hub.Viewer`, `Hub.Editor` and `Hub.Admin`. Every virtual user is that user, so:
+Both mock users have `Hub.Viewer`, `Hub.Editor` and `Hub.Admin`. Every virtual user is the same user, so:
 
 - They all read and write the same user's records: pins, recently opened guides and preferences. Compared with 1,000 real users, this may **overstate contention** on that one user's documents, and may **hide problems that only appear with many separate users** (for example a cold working set). Treat `hub_pinned` and `hub_recently_opened` results with that in mind.
 - Pinning during a load would make virtual users fight over one record, so it only happens once in `setup()`.
@@ -133,6 +143,7 @@ Every setting comes from the environment (`-e NAME=value`, or the container's en
 | `RESULTS_OUTPUT_S3_PATH` | none | Where to publish results. CDP sets it. Empty skips publishing |
 | `S3_ENDPOINT` | `https://s3.eu-west-2.amazonaws.com` | S3 endpoint for publishing |
 | `REPORTS_DIR` | `/opt/perftest/results` | Results directory |
+| `PERF_TEST_SIGN_IN_SECRET` | none; required on perf-test | Sent on sign-in so the UI signs in its perf test user. Set it as a CDP Portal secret. See [Sign-in](#sign-in) |
 | `DEBUG` | `false` | Logs failed sign-ins |
 
 **Load model** (plan figures unless marked):

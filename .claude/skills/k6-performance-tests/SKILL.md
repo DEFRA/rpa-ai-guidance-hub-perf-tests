@@ -93,7 +93,9 @@ Profiles live in `tests/profiles/index.js`. `smoke` proves the scripts and repor
 
 ## Authentication
 
-The suite signs in with the UI's local mock (`AUTH_PROVIDER=local`), on the dev stack and on perf-test. The UI uses a session cookie, not tokens from the client.
+The suite signs in with `GET /login`. On the dev stack that is the UI's local mock (`AUTH_PROVIDER=local`). On perf-test the UI uses Entra, and `/login` signs in its perf test user when the request carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret` header (see the README's Sign-in section). The UI uses a session cookie, not tokens from the client.
+
+- Never log `PERF_TEST_SIGN_IN_SECRET` or the sign-in request's headers.
 
 - Never script the interactive Entra sign-in page in k6.
 - **One `GET /login` per virtual user.** With redirects turned off it returns a 302 to `/hub` and sets the `sid` cookie. k6 keeps a cookie jar per virtual user, so the session then rides on every request. Set `noCookiesReset: true` in the options: by default k6 empties the jar at the start of every iteration, which would end the session after one iteration.

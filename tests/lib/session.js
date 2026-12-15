@@ -1,17 +1,22 @@
 /**
- * Signing in with the UI's local mock and getting signed-in pages.
+ * Signing in with the UI's mock users and getting signed-in pages.
  *
- * `GET /login` answers at once with a 302 to /hub and a `sid` cookie, which
- * k6's per-VU cookie jar then sends on every request. A failed sign-in lands
- * on `/` with a 200, so sign-in is checked by the /hub heading. A page that
- * redirects to `/` means the session has gone, and the user signs in again.
+ * Locally the UI's `local` provider signs in its dev user. On perf-test the
+ * UI uses Entra, and signs in its perf test user instead when `/login`
+ * carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret`
+ * header; a wrong value sends the request to Entra, which the checks below
+ * catch. Either way `GET /login` answers at once with a 302 to /hub and a
+ * `sid` cookie, which k6's per-VU cookie jar then sends on every request.
+ * A failed sign-in lands on `/` with a 200, so sign-in is checked by the
+ * /hub heading. A page that redirects to `/` means the session has gone,
+ * and the user signs in again.
  *
  * @module session
  */
 import { check } from 'k6'
 import http from 'k6/http'
 
-import { baseUrl, DEBUG } from './config.js'
+import { baseUrl, DEBUG, PERF_TEST_SIGN_IN_SECRET } from './config.js'
 import { signInAgain } from './metrics.js'
 import {
   htmlOf,
@@ -37,6 +42,10 @@ const SETUP_NAMES = {
   hubType: SETUP_TYPE
 }
 
+const SIGN_IN_HEADERS = PERF_TEST_SIGN_IN_SECRET
+  ? { 'x-perf-test-sign-in-secret': PERF_TEST_SIGN_IN_SECRET }
+  : {}
+
 let signedIn = false
 
 /**
@@ -54,7 +63,10 @@ function signIn ({ setup = false } = {}) {
   const checkTags = setup ? SETUP_TAGS : undefined
   const login = http.get(
     uiUrl('/login'),
-    tagged(names.signIn, 'sign-in', { redirects: 0 })
+    tagged(names.signIn, 'sign-in', {
+      redirects: 0,
+      headers: SIGN_IN_HEADERS
+    })
   )
 
   const redirected = check(login, {
