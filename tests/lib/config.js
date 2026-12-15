@@ -119,7 +119,8 @@ function booleanSetting (name, fallback) {
   return raw === 'true'
 }
 
-const PROFILE = __ENV.PROFILE || 'smoke'
+/** Lower case, so PROFILE can be given in any case. */
+const PROFILE = (__ENV.PROFILE || 'smoke').toLowerCase()
 
 const RESULTS_DIR = __ENV.RESULTS_DIR || 'results'
 
@@ -139,6 +140,22 @@ if (CDP_UPLOADER_BROWSER_URL &&
 }
 
 const DEBUG = booleanSetting('DEBUG', false)
+
+// The CDP environments where the UI allows the perf test sign-in, as its
+// own config does. The UI there uses Entra, so the suite needs the secret.
+const SIGN_IN_SECRET_ENVIRONMENTS = ['dev', 'test', 'perf-test']
+
+// Sent on sign-in so the UI signs in its perf test user. Never logged.
+const PERF_TEST_SIGN_IN_SECRET = __ENV.PERF_TEST_SIGN_IN_SECRET || ''
+
+if (SIGN_IN_SECRET_ENVIRONMENTS.includes(environment()) &&
+  !PERF_TEST_SIGN_IN_SECRET) {
+  throw new Error(
+    `PERF_TEST_SIGN_IN_SECRET is required on ${environment()}. Set it as a ` +
+    'secret on this suite in the CDP Portal, with the same value as the ' +
+    "UI's secret in that environment"
+  )
+}
 
 const httpParams = {
   timeout: REQUEST_TIMEOUT
@@ -167,6 +184,7 @@ export {
   httpParams,
   IS_SMOKE,
   numberSetting,
+  PERF_TEST_SIGN_IN_SECRET,
   PROFILE,
   RESULTS_DIR,
   shareSetting,

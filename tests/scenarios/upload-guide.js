@@ -30,10 +30,9 @@ import {
   randomItem,
   tagged,
   textOf,
-  thinkTime,
-  uiUrl
+  thinkTime
 } from '../lib/requests.js'
-import { ensureSignedIn, getPage } from '../lib/session.js'
+import { ensureSignedIn, getPage, postPage } from '../lib/session.js'
 import {
   UPLOAD_POLL_INTERVAL_S,
   UPLOAD_POLL_TIMEOUT_S,
@@ -133,7 +132,7 @@ function movedOn (res, next) {
  * @returns {import('k6/http').RefinedResponse} The response.
  */
 function postForm (path, fields, name) {
-  return http.post(uiUrl(path), fields, step(name))
+  return postPage(path, fields, step(name))
 }
 
 /**

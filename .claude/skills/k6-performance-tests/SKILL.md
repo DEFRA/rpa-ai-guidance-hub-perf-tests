@@ -85,7 +85,7 @@ Only add a check like the last one if the search behaves that way. Base checks o
 
 ## Load profiles
 
-Profiles live in `tests/profiles/index.js`. `smoke` proves the scripts and reporting work (1 VU, one pass, 1–2 minutes). The others are named for their scenario, with the level added where a scenario runs at more than one (`spike-launch`), because the CDP Portal passes only `PROFILE`. Keep each run under an hour.
+Profiles live in `tests/profiles/index.js`. `smoke` proves the scripts and reporting work (1 VU, one pass, 1–2 minutes). The others are named for their scenario, with the level added where a scenario runs at more than one (`spike_launch`), because the CDP Portal passes only `PROFILE`. Name them in lower case with underscores; `PROFILE` is read in any case. Uploads run only in the `upload` profile. Keep each run under an hour.
 
 - Always run smoke before any bigger profile.
 - Take target numbers, shapes and levels from the performance test plan. Don't invent them. If a target is missing, stop and ask.
@@ -93,15 +93,17 @@ Profiles live in `tests/profiles/index.js`. `smoke` proves the scripts and repor
 
 ## Authentication
 
-The suite signs in with the UI's local mock (`AUTH_PROVIDER=local`), on the dev stack and on perf-test. The UI uses a session cookie, not tokens from the client.
+The suite signs in with `GET /login`. On the dev stack that is the UI's local mock (`AUTH_PROVIDER=local`). On CDP (`dev`, `test` and `perf-test`) the UI uses Entra, and `/login` signs in its perf test user when the request carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret` header and the UI has `PERF_TEST_SIGN_IN_ENABLED=true` and the same secret (see the README's Sign-in section). The UI uses a session cookie, not tokens from the client.
 
+- Never log `PERF_TEST_SIGN_IN_SECRET` or the sign-in request's headers.
 - Never script the interactive Entra sign-in page in k6.
-- **One `GET /login` per virtual user.** With redirects turned off it returns a 302 to `/hub` and sets the `sid` cookie. k6 keeps a cookie jar per virtual user, so the session then rides on every request. Set `noCookiesReset: true` in the options: by default k6 empties the jar at the start of every iteration, which would end the session after one iteration.
+- **One `GET /login` per virtual user.** With redirects turned off it returns a 302 to `/hub` and sets the `userSessionCookie` cookie. k6 keeps a cookie jar per virtual user, so the session then rides on every request. Set `noCookiesReset: true` in the options: by default k6 empties the jar at the start of every iteration, which would end the session after one iteration.
 - **Arrival scenarios that model a caseworker starting their day** sign in on every iteration: clear the jar first (`http.cookieJar().clear(url)`), so each iteration creates a real new session.
-- **Check a sign-in by the `/hub` heading**, not by status alone. A failed sign-in lands on `/` with a 200.
+- **Check a sign-in by the redirect, the `userSessionCookie` cookie and the `/hub` heading**, not by status alone. Against an Entra UI a missing or wrong secret is also a 302, to Entra instead of `/hub`.
 - **Sign in again on a redirect to `/`.** Get signed-in pages with redirects off; if one redirects to `/`, the session has gone, so sign in and retry once. Count these (`sign_in_again`).
+- **Post the UI's forms with `postPage`** (`tests/lib/session.js`), which adds the CSRF token. The UI answers 403 without it.
 - **Never share a session through `setup()`.** One cookie shared by every virtual user means one session and one Redis key, which is unrealistic. `setup()` may sign in for its own work (finding guides, pinning), under `setup_` name tags, and must return no cookie.
-- The mock is **one user with every Hub role** (`Hub.Viewer`, `Hub.Editor`, `Hub.Admin`). Every virtual user shares that user's records, so don't write per-user state (pins, preferences) during a load.
+- The mock is **one user**: on CDP the perf test user, with every Hub role (`Hub.Viewer`, `Hub.Editor`, `Hub.Admin`); locally the dev user, with the roles in the UI's `DEV_USER_ROLES`. Every virtual user shares that user's records, so don't write per-user state (pins, preferences) during a load.
 - Never log cookies or secrets.
 
 ## Test data

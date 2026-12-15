@@ -7,7 +7,7 @@ if [ -z "${ENVIRONMENT:-}" ]; then
   exit 1
 fi
 
-PROFILE=${PERF_PROFILE:-${PROFILE:-smoke}}
+PROFILE=$(echo "${PERF_PROFILE:-${PROFILE:-smoke}}" | tr '[:upper:]' '[:lower:]')
 
 echo "run_id: ${RUN_ID:-<none>} in $ENVIRONMENT"
 echo "profile: $PROFILE"

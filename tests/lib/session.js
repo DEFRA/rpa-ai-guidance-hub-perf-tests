@@ -1,17 +1,24 @@
 /**
- * Signing in with the UI's local mock and getting signed-in pages.
+ * Signing in with the UI's mock users, getting signed-in pages and posting
+ * the UI's forms.
  *
- * `GET /login` answers at once with a 302 to /hub and a `sid` cookie, which
- * k6's per-VU cookie jar then sends on every request. A failed sign-in lands
- * on `/` with a 200, so sign-in is checked by the /hub heading. A page that
- * redirects to `/` means the session has gone, and the user signs in again.
+ * Locally the UI's `local` provider signs in its dev user. On CDP (dev,
+ * test and perf-test) the UI uses Entra, and signs in its perf test user
+ * instead when `/login` carries `PERF_TEST_SIGN_IN_SECRET` in the
+ * `x-perf-test-sign-in-secret` header and the UI has perf test sign-in
+ * enabled. Either way `GET /login` answers at once with a 302 to /hub and a
+ * session cookie, which k6's per-VU cookie jar then sends on every request.
+ * A missing or wrong secret, or the sign-in not being enabled on the UI, is
+ * a 302 to Entra instead, so sign-in is checked by the redirect, the cookie
+ * and then the /hub heading. A page that redirects to `/` means the session
+ * has gone, and the user signs in again.
  *
  * @module session
  */
 import { check } from 'k6'
 import http from 'k6/http'
 
-import { baseUrl, DEBUG } from './config.js'
+import { baseUrl, DEBUG, PERF_TEST_SIGN_IN_SECRET } from './config.js'
 import { signInAgain } from './metrics.js'
 import {
   htmlOf,
@@ -27,6 +34,10 @@ const HUB_HEADING = 'RPA Guidance hub'
 
 const SIGN_IN_PAGE = '/'
 
+/** Cookie names, as the UI sets them in auth.js and constants/csrf.js. */
+const SESSION_COOKIE = 'userSessionCookie'
+const CSRF_COOKIE = 'csrfToken'
+
 const SETUP_TYPE = 'setup'
 
 const READER_NAMES = { signIn: 'sign_in', hub: 'hub', hubType: 'hub' }
@@ -36,6 +47,10 @@ const SETUP_NAMES = {
   hub: 'setup_hub',
   hubType: SETUP_TYPE
 }
+
+const SIGN_IN_HEADERS = PERF_TEST_SIGN_IN_SECRET
+  ? { 'x-perf-test-sign-in-secret': PERF_TEST_SIGN_IN_SECRET }
+  : {}
 
 let signedIn = false
 
@@ -54,14 +69,17 @@ function signIn ({ setup = false } = {}) {
   const checkTags = setup ? SETUP_TAGS : undefined
   const login = http.get(
     uiUrl('/login'),
-    tagged(names.signIn, 'sign-in', { redirects: 0 })
+    tagged(names.signIn, 'sign-in', {
+      redirects: 0,
+      headers: SIGN_IN_HEADERS
+    })
   )
 
   const redirected = check(login, {
     'sign-in redirects to the hub': (r) =>
       r.status === 302 && pathOf(r.headers.Location) === '/hub',
     'sign-in sets the session cookie': (r) =>
-      Array.isArray(r.cookies.sid) && r.cookies.sid.length > 0
+      Boolean(r.cookies[SESSION_COOKIE]?.length)
   }, checkTags)
 
   if (!redirected) {
@@ -162,12 +180,30 @@ function getPage (path, params) {
   return http.get(url, { ...params, redirects: 0 })
 }
 
+/**
+ * Posts a form to the UI with its CSRF token, which the UI refuses a post
+ * without (403). The token is the same in the form and in the cookie, so it
+ * is read from the cookie jar.
+ *
+ * @param {string} path - The form's action.
+ * @param {object} fields - Form fields, without the token.
+ * @param {object} params - Request parameters from `tagged()`.
+ * @returns {import('k6/http').RefinedResponse} The response.
+ */
+function postPage (path, fields, params) {
+  const url = uiUrl(path)
+  const [token = ''] = http.cookieJar().cookiesForURL(url)[CSRF_COOKIE] || []
+
+  return http.post(url, { ...fields, [CSRF_COOKIE]: token }, params)
+}
+
 export {
   clearSession,
   ensureSignedIn,
   getPage,
   HUB_HEADING,
   isSignedIn,
+  postPage,
   sentToSignIn,
   signIn
 }

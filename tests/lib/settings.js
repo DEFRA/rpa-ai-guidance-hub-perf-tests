@@ -6,7 +6,6 @@
  * @module settings
  */
 import {
-  booleanSetting,
   IS_SMOKE,
   numberSetting,
   shareSetting
@@ -84,9 +83,8 @@ if (NO_RESULT_TERM_SHARE + GENERIC_TERM_SHARE > 1) {
   )
 }
 
-const SMOKE_UPLOAD = booleanSetting('SMOKE_UPLOAD', false)
-const UPLOAD_INTERVAL_S = numberSetting(
-  'UPLOAD_INTERVAL_S', 300, { min: 60, integer: true }
+const UPLOAD_COUNT = numberSetting(
+  'UPLOAD_COUNT', 1, { min: 1, max: 20, integer: true }
 )
 const UPLOAD_POLL_INTERVAL_S = numberSetting(
   'UPLOAD_POLL_INTERVAL_S', 5, { min: 1 }
@@ -103,9 +101,6 @@ const UPLOAD_SEARCHABLE_TIMEOUT_S = numberSetting(
 
 const STEP_ALLOWANCE_S = numberSetting('STEP_ALLOWANCE_S', 2, { min: 0 })
 const VU_HEADROOM = numberSetting('VU_HEADROOM', 1.5, { min: 1 })
-const UPLOAD_WAIT_ALLOWANCE_S = numberSetting(
-  'UPLOAD_WAIT_ALLOWANCE_S', 120, { min: 0 }
-)
 
 export {
   GENERIC_TERM_SHARE,
@@ -123,7 +118,6 @@ export {
   SEARCHES_PER_SWITCH_MIN,
   SECTION_OPEN_SHARE,
   SINGLE_GUIDE_WEIGHT,
-  SMOKE_UPLOAD,
   SOAK_ACTIVE_SHARE,
   SOAK_DURATION_S,
   STEP_ALLOWANCE_S,
@@ -133,12 +127,11 @@ export {
   THINK_TIME_MIN_S,
   UAT_ACTIVE_SHARE,
   UAT_USERS,
-  UPLOAD_INTERVAL_S,
+  UPLOAD_COUNT,
   UPLOAD_POLL_INTERVAL_S,
   UPLOAD_POLL_TIMEOUT_S,
   UPLOAD_SEARCH_POLL_INTERVAL_S,
   UPLOAD_SEARCHABLE_TIMEOUT_S,
-  UPLOAD_WAIT_ALLOWANCE_S,
   VU_HEADROOM,
   WORKING_DAY_S
 }
