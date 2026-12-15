@@ -11,6 +11,9 @@ RUN apk add --no-cache aws-cli curl tini tzdata \
 
 ENV TZ=Europe/London
 
+# Stops k6 sending its anonymous usage report to Grafana on every run.
+ENV K6_NO_USAGE_REPORT=true
+
 WORKDIR /opt/perftest
 
 # CDP's proxy blocks remote imports during a run, so modules are fetched here.
