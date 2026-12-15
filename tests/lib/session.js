@@ -1,15 +1,16 @@
 /**
  * Signing in with the UI's mock users and getting signed-in pages.
  *
- * Locally the UI's `local` provider signs in its dev user. On perf-test the
- * UI uses Entra, and signs in its perf test user instead when `/login`
- * carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret`
- * header; a wrong value sends the request to Entra, which the checks below
- * catch. Either way `GET /login` answers at once with a 302 to /hub and a
+ * Locally the UI's `local` provider signs in its dev user. On CDP (dev,
+ * test and perf-test) the UI uses Entra, and signs in its perf test user
+ * instead when `/login` carries `PERF_TEST_SIGN_IN_SECRET` in the
+ * `x-perf-test-sign-in-secret` header and the UI has perf test sign-in
+ * enabled. Either way `GET /login` answers at once with a 302 to /hub and a
  * `sid` cookie, which k6's per-VU cookie jar then sends on every request.
- * A failed sign-in lands on `/` with a 200, so sign-in is checked by the
- * /hub heading. A page that redirects to `/` means the session has gone,
- * and the user signs in again.
+ * A missing or wrong secret, or the sign-in not being enabled on the UI, is
+ * a 302 to Entra instead, so sign-in is checked by the redirect, the cookie
+ * and then the /hub heading. A page that redirects to `/` means the session
+ * has gone, and the user signs in again.
  *
  * @module session
  */
