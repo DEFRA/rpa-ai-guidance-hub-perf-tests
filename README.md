@@ -10,6 +10,7 @@ Standards for writing the tests are in the Claude Code skill at [.claude/skills/
 - [How the rates are worked out](#how-the-rates-are-worked-out)
 - [Thresholds](#thresholds)
 - [Data each journey needs](#data-each-journey-needs)
+- [Sign-in](#sign-in)
 - [Limits of the single mock user](#limits-of-the-single-mock-user)
 - [Configuration](#configuration)
 - [Layout](#layout)
@@ -60,18 +61,19 @@ Every request goes to the UI, except the upload journey's one browser POST to cd
 
 ## Profiles
 
-Set with `PROFILE` (or `PERF_PROFILE` on the dev stack). Shapes come from the plan's load profiles table; durations are shortened to keep runs short (the plan holds a spike 30 min and soaks for 1–2 h).
+Set with `PROFILE` (or `PERF_PROFILE` on the dev stack), in upper or lower case. Shapes come from the plan's load profiles table; durations are shortened to keep runs short (the plan holds a spike 30 min and soaks for 1–2 h).
 
 | `PROFILE` | What it does | Length | Docs test type |
 | --- | --- | --- | --- |
-| `smoke` | One pass through each reader journey, and two guide switches, on one virtual user. The switches follow a fixed plan: Recently opened, a heading search, a search in a guide and a section opened; then a no-result search, a title search and a guide opened. Thresholds require a request on each of those paths. The upload journey only with `SMOKE_UPLOAD=true` | under 1 min (1–2 with uploads) | Smoke |
-| `spike-launch` | morning-arrival ramps over 2 min to the morning window's rate and guide switching to the day's rate; both hold for 10 min, then ramp down over 2 min. Peaks at launch's 100 users | 14 min | Average-load (it has a plateau) |
-| `soak-launch` | A working day's traffic shape at launch, in a shortened window: switching by 50 active users (half of 100), a light trickle of later sign-ins, the lunchtime bump of 1.5× on both, and one upload every 5 min. Critical thresholds abort the run. The last upload may run on for up to 13 min after the readers stop, so it can finish | 30 min (`SOAK_DURATION_S`) | Soak |
-| `uat` | The `soak-launch` day at UAT's size: 20 testers, all active, with the same later sign-ins and lunchtime bump. No uploads | 30 min (`SOAK_DURATION_S`) | Soak |
+| `smoke` | One pass through each reader journey, and two guide switches, on one virtual user. The switches follow a fixed plan: Recently opened, a heading search, a search in a guide and a section opened; then a no-result search, a title search and a guide opened. Thresholds require a request on each of those paths | under 1 min | Smoke |
+| `spike_launch` | morning-arrival ramps over 2 min to the morning window's rate and guide switching to the day's rate; both hold for 10 min, then ramp down over 2 min. Peaks at launch's 100 users | 14 min | Average-load (it has a plateau) |
+| `soak_launch` | A working day's traffic shape at launch, in a shortened window: switching by 50 active users (half of 100), a light trickle of later sign-ins, and the lunchtime bump of 1.5× on both. Critical thresholds abort the run | 30 min (`SOAK_DURATION_S`) | Soak |
+| `uat` | The `soak_launch` day at UAT's size: 20 testers, all active, with the same later sign-ins and lunchtime bump | 30 min (`SOAK_DURATION_S`) | Soak |
+| `upload` | One upload on one virtual user, from the form until search shows the new version. `UPLOAD_COUNT` runs more, one after another. No readers, so setup doesn't find or pin guides | a few minutes, 13 at most for each upload | None: it measures one journey |
 
-The soaks squeeze a working day's shape into 30 minutes by default. That shows reader latency beside uploads, but it doesn't compress session expiry or slow build-ups of memory, connections or queues, so a pass isn't evidence of endurance across a real working day. Set `SOAK_DURATION_S` (up to 7,200, the plan's 2 h) for a longer run: the ramps stay the same and the morning, lunch and afternoon holds stretch.
+The soaks squeeze a working day's shape into 30 minutes by default. That doesn't compress session expiry or slow build-ups of memory, connections or queues, so a pass isn't evidence of endurance across a real working day. Set `SOAK_DURATION_S` (up to 7,200, the plan's 2 h) for a longer run: the ramps stay the same and the morning, lunch and afternoon holds stretch.
 
-Always run smoke before a bigger profile. Before `soak-launch`, run it with `SMOKE_UPLOAD=true` too, so the upload journey is proven first. That adds a minute or so, because the upload journey waits for search to index the new version, and every upload leaves a version on the upload guide.
+Always run smoke before a bigger profile. Uploads run only in `upload`, because every upload leaves a version on the upload guide that the UI can't delete. No profile runs uploads beside readers.
 
 ## How the rates are worked out
 
@@ -100,7 +102,7 @@ From the plan's targets table. Every request has a `name` tag (one per URL patte
 - Image targets will be set from the first baseline.
 - Overall, for the scenarios' work only (`phase:load`): `http_req_duration` p95 under 1 s and p99 under 2 s; `http_req_failed` under 1%; `checks` above 99%. `dropped_iterations` zero.
 - Every `setup()` and `teardown()` check (`phase:setup`) must pass.
-- When the upload scenario runs, every one of its checks must pass (`checks{scenario:upload_guide}`): its few checks would otherwise hide among the readers'. `upload_completed` records, for every upload, whether it got as far as search finding the new version, and must be 100%, so an upload that stops early still fails the run. `upload_started` counts every upload begun; more starts than `upload_completed` samples means an upload was cut off. Upload timings stay report-only.
+- The `upload` profile has its own thresholds: every check must pass, and `http_req_failed` must be under 1%. `upload_completed` records, for every upload, whether it got as far as search finding the new version, and must be 100%, so an upload that stops early still fails the run. `upload_started` counts every upload begun; more starts than `upload_completed` samples means an upload was cut off. Upload timings stay report-only.
 - Soak adds `abortOnFail` (with a 1-minute `delayAbortEval`) to `http_req_failed`, `checks` and the guide page durations.
 - The upload journey reports `upload_scan_time`, `upload_convert_time` and `upload_time_to_searchable` (conversion complete until search shows the new version).
 - **Search speed by term:** every search is also tagged `term_kind` (`title`, `heading`, `word`, `generic` or `noResult`), and the search target applies to each kind, because search costs more for terms with many hits. Times are through the UI, so they include the page's 2 API calls and its render, not the search service alone.
@@ -109,12 +111,34 @@ From the plan's targets table. Every request has a `name` tag (one per URL patte
 ## Data each journey needs
 
 - **Guides:** at least `MIN_GUIDES` (19 on perf-test, which has 19), not counting `PERF TEST…` guides. Everything else about them is discovered at run time.
-- **Mock document:** the upload journey sends `tests/data/mock-guide.docx`, a made-up guide (a title, 3 sections of 2 subsections each, and bullet lists) with no real guidance or personal data. Without it, `soak-launch` (and `smoke` with `SMOKE_UPLOAD=true`) stops at start-up with "add tests/data/mock-guide.docx". Don't commit any other .docx.
+- **Mock document:** the upload journey sends `tests/data/mock-guide.docx`, a made-up guide (a title, 3 sections of 2 subsections each, and bullet lists) with no real guidance or personal data. Without it, `upload` stops at start-up with "add tests/data/mock-guide.docx". Don't commit any other .docx.
 - **Discovery notes and HAR files** live in the [dev orchestrator](https://github.com/DEFRA/rpa-ai-guidance-hub-dev), under `docs/perf-tests/`. The HAR files hold real guide content and session cookies, so they are git-ignored there. Only `docs/perf-tests/har/README.md` is tracked.
+
+## Sign-in
+
+Every virtual user signs in with `GET /login`, which answers at once with a redirect to `/hub` and a session cookie. Which user it signs in depends on where the UI runs:
+
+- **Locally** the UI runs with `AUTH_PROVIDER=local` and signs in its dev user, `dev-user-123`.
+- **On perf-test** the UI uses Entra, which k6 can't complete. When `/login` carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret` header, the UI signs in its perf test user, `perf-test-user`, instead. This only works when the UI has perf test sign-in switched on and the same secret. Otherwise the request goes on to Entra, so the sign-in checks fail.
+
+This is a stopgap until there is an Entra stub. To set it up in CDP:
+
+| Where | Setting | Value |
+| --- | --- | --- |
+| UI | `CDP_ENVIRONMENT` | The environment's name, `perf-test` |
+| UI | `PERF_TEST_SIGN_IN_ENABLED` | `true` |
+| UI (secret) | `PERF_TEST_SIGN_IN_SECRET` | At least 32 characters, for example from `openssl rand -base64 48` |
+| This suite (secret) | `PERF_TEST_SIGN_IN_SECRET` | The same value as the UI's |
+
+The UI also allows this on `dev` and `test`, with the same settings there. It refuses to start if the flag or the secret is set in any other environment, or if the flag is on without the secret.
+
+The run stops at start-up if `ENVIRONMENT` is `perf-test` and `PERF_TEST_SIGN_IN_SECRET` is not set. In `dev` and `test` there is no such check, so without the secret the run fails at sign-in instead.
+
+The UI refuses any form post without its CSRF token. Signing in sets the token as a cookie, and `postPage` in `tests/lib/session.js` sends it with each post.
 
 ## Limits of the single mock user
 
-The mock sign-in is one user, `dev-user-123`, with `Hub.Viewer`, `Hub.Editor` and `Hub.Admin`. Every virtual user is that user, so:
+Both mock users have `Hub.Viewer`, `Hub.Editor` and `Hub.Admin`. Every virtual user is the same user, so:
 
 - They all read and write the same user's records: pins, recently opened guides and preferences. Compared with 1,000 real users, this may **overstate contention** on that one user's documents, and may **hide problems that only appear with many separate users** (for example a cold working set). Treat `hub_pinned` and `hub_recently_opened` results with that in mind.
 - Pinning during a load would make virtual users fight over one record, so it only happens once in `setup()`.
@@ -127,12 +151,13 @@ Every setting comes from the environment (`-e NAME=value`, or the container's en
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `ENVIRONMENT` | required | CDP environment, for example `perf-test`. Builds each service's URL |
-| `PROFILE` | `smoke` | Load profile. The CDP Portal sets it. `PERF_PROFILE` takes precedence (the dev orchestrator uses it) |
+| `PROFILE` | `smoke` | Load profile, in upper or lower case. The CDP Portal sets it. `PERF_PROFILE` takes precedence (the dev orchestrator uses it) |
 | `UI_BASE_URL`, `API_BASE_URL`, `SEARCH_BASE_URL` | `https://<service>.$ENVIRONMENT.cdp-int.defra.cloud` | Override a service's URL. Only the UI's is used |
 | `CDP_UPLOADER_BROWSER_URL` | none | Replaces the origin of the upload form's action, for runners that can't reach the uploader's browser host. The dev stack's `.env` sets `http://cdp-uploader:7337` |
 | `RESULTS_OUTPUT_S3_PATH` | none | Where to publish results. CDP sets it. Empty skips publishing |
 | `S3_ENDPOINT` | `https://s3.eu-west-2.amazonaws.com` | S3 endpoint for publishing |
 | `REPORTS_DIR` | `/opt/perftest/results` | Results directory |
+| `PERF_TEST_SIGN_IN_SECRET` | none; required on perf-test | Sent on sign-in so the UI signs in its perf test user. Needed on any environment where the UI uses Entra. Set it as a CDP Portal secret. See [Sign-in](#sign-in) |
 | `DEBUG` | `false` | Logs failed sign-ins |
 
 **Load model** (plan figures unless marked):
@@ -150,8 +175,8 @@ Every setting comes from the environment (`-e NAME=value`, or the container's en
 | `SWITCHER_WEIGHT`, `SINGLE_GUIDE_WEIGHT` | `1`, `0` | Journey mix for guide switches; must add up to 1 |
 | `MIN_GUIDES` | `19` on perf-test, else `PINNED_GUIDES_ON_ARRIVAL` | Fewest guides setup must find |
 | `MIN_SEARCHABLE_SHARE` | `1` | Share of those guides search must find by title before the load starts |
-| `SOAK_DURATION_S` | `1800` | Length of `soak-launch` and `uat`, 1,800 to 7,200 s |
-| `VU_HEADROOM`, `STEP_ALLOWANCE_S`, `UPLOAD_WAIT_ALLOWANCE_S` | `1.5`, `2`, `120` | Our choice: `preAllocatedVUs` sizing |
+| `SOAK_DURATION_S` | `1800` | Length of `soak_launch` and `uat`, 1,800 to 7,200 s |
+| `VU_HEADROOM`, `STEP_ALLOWANCE_S` | `1.5`, `2` | Our choice: `preAllocatedVUs` sizing |
 
 **Journey shape:**
 
@@ -164,8 +189,7 @@ Every setting comes from the environment (`-e NAME=value`, or the container's en
 | `GUIDE_SEARCH_SHARE` | `0.5` | Our choice: chance a later search looks inside a guide found earlier |
 | `SECTION_OPEN_SHARE` | `0.5` | Our choice: chance of opening a section result rather than a guide result |
 | `RECENTLY_OPENED_SHARE` | `0.1` | Our choice: chance a switch starts at the Recently opened page |
-| `SMOKE_UPLOAD` | `false` | Our choice: run the upload journey in `smoke` too |
-| `UPLOAD_INTERVAL_S` | `300` | Our choice: one upload every 5 min in `soak-launch` |
+| `UPLOAD_COUNT` | `1` | Our choice: uploads in the `upload` profile, one after another, 1 to 20 |
 | `UPLOAD_POLL_INTERVAL_S`, `UPLOAD_POLL_TIMEOUT_S` | `5`, `120` | Status polling, as the UI's page polls |
 | `UPLOAD_SEARCH_POLL_INTERVAL_S`, `UPLOAD_SEARCHABLE_TIMEOUT_S` | `10`, `300` | Polling search for the new version |
 

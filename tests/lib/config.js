@@ -119,7 +119,8 @@ function booleanSetting (name, fallback) {
   return raw === 'true'
 }
 
-const PROFILE = __ENV.PROFILE || 'smoke'
+/** Lower case, so PROFILE can be given in any case. */
+const PROFILE = (__ENV.PROFILE || 'smoke').toLowerCase()
 
 const RESULTS_DIR = __ENV.RESULTS_DIR || 'results'
 
@@ -139,6 +140,19 @@ if (CDP_UPLOADER_BROWSER_URL &&
 }
 
 const DEBUG = booleanSetting('DEBUG', false)
+
+const PERF_TEST_ENVIRONMENT = 'perf-test'
+
+// Sent on sign-in so the UI signs in its perf test user. Never logged.
+const PERF_TEST_SIGN_IN_SECRET = __ENV.PERF_TEST_SIGN_IN_SECRET || ''
+
+if (environment() === PERF_TEST_ENVIRONMENT && !PERF_TEST_SIGN_IN_SECRET) {
+  throw new Error(
+    'PERF_TEST_SIGN_IN_SECRET is required on perf-test. Set it as a ' +
+    'secret on this suite in the CDP Portal, with the same value as the ' +
+    "UI's perf-test secret"
+  )
+}
 
 const httpParams = {
   timeout: REQUEST_TIMEOUT
@@ -167,6 +181,7 @@ export {
   httpParams,
   IS_SMOKE,
   numberSetting,
+  PERF_TEST_SIGN_IN_SECRET,
   PROFILE,
   RESULTS_DIR,
   shareSetting,

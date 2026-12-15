@@ -24,19 +24,26 @@ import {
 
 const options = profileOptions(PROFILE)
 
-if (options.scenarios[UPLOAD_SCENARIO]) {
+const isUploadRun = Boolean(options.scenarios[UPLOAD_SCENARIO])
+
+if (isUploadRun) {
   assertUploadReady()
 }
 
 /**
  * Finds the guides, checks search finds enough of them, builds search
  * terms from those it finds and pins the guides morning-arrival opens.
- * Returns no session: each virtual user signs in for itself.
+ * Returns no session: each virtual user signs in for itself. The upload
+ * profile uses none of this, so it skips it.
  *
  * @returns {{ guides: object[], terms: object[], pinnedIds: string[],
  *   pinnedByRun: string[] }} Data for the journeys and teardown().
  */
 function setup () {
+  if (isUploadRun) {
+    return { guides: [], terms: [], pinnedIds: [], pinnedByRun: [] }
+  }
+
   const guides = discoverGuides()
   const searchable = searchableGuides(guides)
 

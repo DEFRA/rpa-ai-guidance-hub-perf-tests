@@ -7,7 +7,7 @@
  * Two reader scenarios run together, both `ramping-arrival-rate`:
  * morning-arrival, where an iteration is a caseworker signing in, and the
  * guide switch (switcher, plus single-guide by weight), where an iteration
- * is one switch.
+ * is one switch. Uploads run only in their own profile.
  *
  * @module profiles
  */
@@ -16,13 +16,12 @@ import {
   LAUNCH_USERS,
   LUNCH_BUMP,
   SINGLE_GUIDE_WEIGHT,
-  SMOKE_UPLOAD,
   SOAK_ACTIVE_SHARE,
   SOAK_DURATION_S,
   SWITCHER_WEIGHT,
   UAT_ACTIVE_SHARE,
   UAT_USERS,
-  UPLOAD_INTERVAL_S
+  UPLOAD_COUNT
 } from '../lib/settings.js'
 import {
   daytimeArrivalsPerHour,
@@ -34,10 +33,14 @@ import {
   SWITCHER_S,
   switchesPerHour,
   UPLOAD_MAX_S,
-  UPLOAD_S,
   vusFor
 } from './load-model.js'
-import { scoped, thresholds, UPLOAD_SCENARIO } from './thresholds.js'
+import {
+  scoped,
+  thresholds,
+  UPLOAD_SCENARIO,
+  uploadThresholds
+} from './thresholds.js'
 
 /** The plan holds 30 min; 10 is enough at launch's scale. */
 const SPIKE_RAMP = 2 * 60
@@ -179,49 +182,18 @@ function spike (levelUsers) {
 }
 
 /**
- * The upload scenario: one upload every UPLOAD_INTERVAL_S. The rate is our
- * choice: the plan leaves upload out of scope. An upload started near the
- * end gets as long as an upload can take to finish, rather than the default
- * 30 s, so it still records whether search found it.
- *
- * @param {number} startS - When to start, in seconds.
- * @param {number} durationS - How long to run, in seconds.
- * @returns {object} The scenario.
- */
-function uploads (startS, durationS) {
-  return {
-    executor: 'constant-arrival-rate',
-    exec: 'uploadGuide',
-    rate: 1,
-    timeUnit: `${UPLOAD_INTERVAL_S}s`,
-    startTime: `${startS}s`,
-    duration: `${durationS}s`,
-    gracefulStop: `${UPLOAD_MAX_S}s`,
-    preAllocatedVUs: vusFor(3600 / UPLOAD_INTERVAL_S, UPLOAD_S),
-    tags: LOAD_TAGS
-  }
-}
-
-/**
  * Soak: a working day's traffic shape in a shortened observation window.
  * Mostly switching by the level's active users, a light trickle of later
- * sign-ins, the lunchtime bump on both, and optionally uploads throughout,
- * to see conversion and indexing cost beside readers. The docs call this a
- * soak test, but the default 30 min doesn't compress session expiry or slow
- * build-ups of memory, connections or queues: a pass isn't evidence of
- * endurance across a working day. SOAK_DURATION_S runs it for longer.
+ * sign-ins, and the lunchtime bump on both. The docs call this a soak test,
+ * but the default 30 min doesn't compress session expiry or slow build-ups
+ * of memory, connections or queues: a pass isn't evidence of endurance
+ * across a working day. SOAK_DURATION_S runs it for longer.
  *
  * @param {number} levelUsers - The level's expected users.
- * @param {object} [options] - Options.
- * @param {number} [options.activeShare] - Share of them reading guides at a
- *   time.
- * @param {boolean} [options.withUploads] - Run the upload scenario too.
+ * @param {number} [activeShare] - Share of them reading guides at a time.
  * @returns {object} k6 options.
  */
-function soak (levelUsers, {
-  activeShare = SOAK_ACTIVE_SHARE,
-  withUploads = true
-} = {}) {
+function soak (levelUsers, activeShare = SOAK_ACTIVE_SHARE) {
   const day = (base) => [
     stage(SOAK_RAMP, base),
     stage(SOAK_MORNING, base),
@@ -233,50 +205,65 @@ function soak (levelUsers, {
   ]
 
   return {
-    scenarios: {
-      ...readerScenarios(
-        day(daytimeArrivalsPerHour(levelUsers)),
-        day(switchesPerHour(levelUsers * activeShare))
-      ),
-      ...(withUploads
-        ? {
-            [UPLOAD_SCENARIO]:
-              uploads(SOAK_RAMP, SOAK_S - SOAK_RAMP - RAMP_DOWN)
-          }
-        : {})
-    },
-    thresholds: thresholds({ abortOnFail: true, withUploads })
+    scenarios: readerScenarios(
+      day(daytimeArrivalsPerHour(levelUsers)),
+      day(switchesPerHour(levelUsers * activeShare))
+    ),
+    thresholds: thresholds({ abortOnFail: true })
   }
 }
 
 /**
- * One pass through each reader journey on one VU, and two guide switches,
- * to prove the scripts, checks, sessions and report work. The upload
- * journey runs too only with SMOKE_UPLOAD=true.
+ * A scenario for one virtual user, running a set number of iterations.
  *
- * @returns {object} k6 options.
+ * @param {string} exec - Journey function exported from main.js.
+ * @param {string} maxDuration - The longest it may take.
+ * @param {number} [iterations] - How many, one after another.
+ * @returns {object} The scenario.
  */
-function smoke () {
-  const once = (exec, maxDuration, iterations = 1) => ({
+function oneUser (exec, maxDuration, iterations = 1) {
+  return {
     executor: 'per-vu-iterations',
     exec,
     vus: 1,
     iterations,
     maxDuration,
     tags: LOAD_TAGS
-  })
+  }
+}
 
+/**
+ * Upload: UPLOAD_COUNT uploads, one after another. One by default, as the UI
+ * can't delete what an upload leaves behind.
+ *
+ * @returns {object} k6 options.
+ */
+function upload () {
   return {
     scenarios: {
-      morning_arrival: once('morningArrival', SMOKE_READER_MAX_DURATION),
-      switcher: once('switcher', SMOKE_READER_MAX_DURATION, SMOKE_SWITCHES),
-      single_guide: once('singleGuide', SMOKE_READER_MAX_DURATION),
-      ...(SMOKE_UPLOAD
-        ? { [UPLOAD_SCENARIO]: once('uploadGuide', `${UPLOAD_MAX_S}s`) }
-        : {})
+      [UPLOAD_SCENARIO]: oneUser(
+        'uploadGuide', `${UPLOAD_COUNT * UPLOAD_MAX_S}s`, UPLOAD_COUNT
+      )
+    },
+    thresholds: uploadThresholds()
+  }
+}
+
+/**
+ * One pass through each reader journey on one VU, and two guide switches,
+ * to prove the scripts, checks, sessions and report work.
+ *
+ * @returns {object} k6 options.
+ */
+function smoke () {
+  return {
+    scenarios: {
+      morning_arrival: oneUser('morningArrival', SMOKE_READER_MAX_DURATION),
+      switcher: oneUser('switcher', SMOKE_READER_MAX_DURATION, SMOKE_SWITCHES),
+      single_guide: oneUser('singleGuide', SMOKE_READER_MAX_DURATION)
     },
     thresholds: {
-      ...thresholds({ withUploads: SMOKE_UPLOAD }),
+      ...thresholds(),
       [scoped('checks', LOAD_TAGS)]: ['rate==1.0'],
       [scoped('http_req_failed', LOAD_TAGS)]: ['rate==0'],
       [scoped('sign_in_again', LOAD_TAGS)]: ['count==0'],
@@ -287,18 +274,16 @@ function smoke () {
 
 const PROFILES = {
   smoke,
-  'spike-launch': () => spike(LAUNCH_USERS),
-  'soak-launch': () => soak(LAUNCH_USERS),
-  uat: () => soak(UAT_USERS, {
-    activeShare: UAT_ACTIVE_SHARE,
-    withUploads: false
-  })
+  spike_launch: () => spike(LAUNCH_USERS),
+  soak_launch: () => soak(LAUNCH_USERS),
+  uat: () => soak(UAT_USERS, UAT_ACTIVE_SHARE),
+  upload
 }
 
 /**
  * k6 options for the named profile.
  *
- * @param {string} name - Profile name, from PROFILE.
+ * @param {string} name - Profile name in lower case, from PROFILE.
  * @returns {object} k6 options with scenarios and thresholds.
  * @throws {Error} If the profile is unknown.
  */

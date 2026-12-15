@@ -22,7 +22,6 @@ import {
   UPLOAD_POLL_TIMEOUT_S,
   UPLOAD_SEARCH_POLL_INTERVAL_S,
   UPLOAD_SEARCHABLE_TIMEOUT_S,
-  UPLOAD_WAIT_ALLOWANCE_S,
   VU_HEADROOM,
   WORKING_DAY_S
 } from '../lib/settings.js'
@@ -76,11 +75,10 @@ function switchesPerHour (activeUsers) {
  *
  * @param {number} thinks - Think times in the iteration.
  * @param {number} steps - Page steps in the iteration.
- * @param {number} [waitS] - Further waiting, such as polling.
  * @returns {number} Seconds.
  */
-function iterationSeconds (thinks, steps, waitS = 0) {
-  return thinks * MEAN_THINK_S + steps * STEP_ALLOWANCE_S + waitS
+function iterationSeconds (thinks, steps) {
+  return thinks * MEAN_THINK_S + steps * STEP_ALLOWANCE_S
 }
 
 /** Sign-in, the Pinned page and each pinned guide, thinking after sign-in. */
@@ -100,11 +98,7 @@ const SINGLE_GUIDE_S = iterationSeconds(1, 2)
 const UPLOAD_THINKS = 7
 const UPLOAD_STEPS = 12
 
-const UPLOAD_S = iterationSeconds(
-  UPLOAD_THINKS, UPLOAD_STEPS, UPLOAD_WAIT_ALLOWANCE_S
-)
-
-/** The longest an upload can take, every wait timing out: its gracefulStop. */
+/** The longest an upload can take, every wait timing out. */
 const UPLOAD_MAX_S = Math.ceil(
   UPLOAD_THINKS * THINK_TIME_MAX_S +
   UPLOAD_STEPS * STEP_ALLOWANCE_S +
@@ -144,6 +138,5 @@ export {
   SWITCHER_S,
   switchesPerHour,
   UPLOAD_MAX_S,
-  UPLOAD_S,
   vusFor
 }

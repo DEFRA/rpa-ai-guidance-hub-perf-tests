@@ -6,11 +6,10 @@
  * @module pins
  */
 import { check } from 'k6'
-import http from 'k6/http'
 
 import { pinForms } from './pages.js'
-import { htmlOf, pathOf, SETUP_TAGS, tagged, uiUrl } from './requests.js'
-import { getPage } from './session.js'
+import { htmlOf, pathOf, SETUP_TAGS, tagged } from './requests.js'
+import { getPage, postPage } from './session.js'
 
 /**
  * The guides pinned now, from the forms on /hub/pinned.
@@ -35,8 +34,8 @@ function currentPins () {
  * @returns {boolean} Whether the UI took it.
  */
 function postPinToggle (fields) {
-  const res = http.post(
-    uiUrl('/pin-toggle'),
+  const res = postPage(
+    '/pin-toggle',
     { returnTo: '/hub/pinned', ...fields },
     tagged('setup_pin_toggle', 'setup', { redirects: 0 })
   )

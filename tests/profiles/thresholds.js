@@ -83,17 +83,14 @@ function aborting (expressions) {
 }
 
 /**
- * Thresholds for a profile.
+ * Thresholds for a reader profile.
  *
  * @param {object} [options] - Options.
  * @param {boolean} [options.abortOnFail] - Stop the run when a critical
  *   threshold fails: for soak runs.
- * @param {boolean} [options.withUploads] - The upload scenario runs. Its
- *   few checks would hide among the readers', so they must all pass, and
- *   every upload started must end with search finding it.
  * @returns {object} k6 thresholds.
  */
-function thresholds ({ abortOnFail = false, withUploads = false } = {}) {
+function thresholds ({ abortOnFail = false } = {}) {
   const critical = abortOnFail ? aborting : (expressions) => expressions
 
   const perName = (names, target, errorRate, wrap = (e) => e) =>
@@ -109,12 +106,6 @@ function thresholds ({ abortOnFail = false, withUploads = false } = {}) {
     [scoped('http_req_failed', LOAD_TAGS)]: critical([`rate<${ERROR_RATE}`]),
     [scoped('checks', LOAD_TAGS)]: critical([`rate>${CHECK_PASS_RATE}`]),
     [scoped('checks', SETUP_TAGS)]: ['rate==1.0'],
-    ...(withUploads
-      ? {
-          [`checks{scenario:${UPLOAD_SCENARIO}}`]: ['rate==1.0'],
-          upload_completed: ['rate==1.0']
-        }
-      : {}),
     dropped_iterations: ['count<1'],
     ...perName(['sign_in'], SIGN_IN, ERROR_RATE),
     ...perName(['hub', 'hub_pinned', 'hub_recently_opened'], HUB, ERROR_RATE),
@@ -130,4 +121,19 @@ function thresholds ({ abortOnFail = false, withUploads = false } = {}) {
   }
 }
 
-export { scoped, thresholds, UPLOAD_SCENARIO }
+/**
+ * Thresholds for the upload profile: every check must pass, and every upload
+ * must end with search finding it. Its timings have no targets, so they are
+ * report-only.
+ *
+ * @returns {object} k6 thresholds.
+ */
+function uploadThresholds () {
+  return {
+    [scoped('http_req_failed', LOAD_TAGS)]: [`rate<${ERROR_RATE}`],
+    [scoped('checks', LOAD_TAGS)]: ['rate==1.0'],
+    upload_completed: ['rate==1.0']
+  }
+}
+
+export { scoped, thresholds, UPLOAD_SCENARIO, uploadThresholds }
