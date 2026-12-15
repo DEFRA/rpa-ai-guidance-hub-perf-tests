@@ -119,26 +119,26 @@ From the plan's targets table. Every request has a `name` tag (one per URL patte
 Every virtual user signs in with `GET /login`, which answers at once with a redirect to `/hub` and a session cookie. Which user it signs in depends on where the UI runs:
 
 - **Locally** the UI runs with `AUTH_PROVIDER=local` and signs in its dev user, `dev-user-123`.
-- **On perf-test** the UI uses Entra, which k6 can't complete. When `/login` carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret` header, the UI signs in its perf test user, `perf-test-user`, instead. This only works when the UI has perf test sign-in switched on and the same secret. Otherwise the request goes on to Entra, so the sign-in checks fail.
+- **On CDP** (`dev`, `test` or `perf-test`) the UI uses Entra, which k6 can't complete. When `/login` carries `PERF_TEST_SIGN_IN_SECRET` in the `x-perf-test-sign-in-secret` header, the UI signs in its perf test user, `perf-test-user`, instead. This only works when the UI has perf test sign-in switched on and the same secret. Otherwise the request goes on to Entra, so the sign-in checks fail.
 
-This is a stopgap until there is an Entra stub. To set it up in CDP:
+This is a stopgap until there is an Entra stub. To set it up in each CDP environment that runs the suite:
 
 | Where | Setting | Value |
 | --- | --- | --- |
-| UI | `CDP_ENVIRONMENT` | The environment's name, `perf-test` |
+| UI | `CDP_ENVIRONMENT` | The environment's name, for example `perf-test` |
 | UI | `PERF_TEST_SIGN_IN_ENABLED` | `true` |
 | UI (secret) | `PERF_TEST_SIGN_IN_SECRET` | At least 32 characters, for example from `openssl rand -base64 48` |
 | This suite (secret) | `PERF_TEST_SIGN_IN_SECRET` | The same value as the UI's |
 
-The UI also allows this on `dev` and `test`, with the same settings there. It refuses to start if the flag or the secret is set in any other environment, or if the flag is on without the secret.
+The UI allows this only on `dev`, `test` and `perf-test`. It refuses to start if the flag or the secret is set in any other environment, or if the flag is on without the secret.
 
-The run stops at start-up if `ENVIRONMENT` is `perf-test` and `PERF_TEST_SIGN_IN_SECRET` is not set. In `dev` and `test` there is no such check, so without the secret the run fails at sign-in instead.
+The run stops at start-up if `ENVIRONMENT` is `dev`, `test` or `perf-test` and `PERF_TEST_SIGN_IN_SECRET` is not set.
 
 The UI refuses any form post without its CSRF token. Signing in sets the token as a cookie, and `postPage` in `tests/lib/session.js` sends it with each post.
 
 ## Limits of the single mock user
 
-Both mock users have `Hub.Viewer`, `Hub.Editor` and `Hub.Admin`. Every virtual user is the same user, so:
+Every virtual user is the same user: the perf test user on CDP, which has `Hub.Viewer`, `Hub.Editor` and `Hub.Admin`, or the dev user locally, whose roles come from the UI's `DEV_USER_ROLES` (the dev orchestrator's `.env.example` sets `Hub.Editor,Hub.Viewer`). So:
 
 - They all read and write the same user's records: pins, recently opened guides and preferences. Compared with 1,000 real users, this may **overstate contention** on that one user's documents, and may **hide problems that only appear with many separate users** (for example a cold working set). Treat `hub_pinned` and `hub_recently_opened` results with that in mind.
 - Pinning during a load would make virtual users fight over one record, so it only happens once in `setup()`.
@@ -157,7 +157,7 @@ Every setting comes from the environment (`-e NAME=value`, or the container's en
 | `RESULTS_OUTPUT_S3_PATH` | none | Where to publish results. CDP sets it. Empty skips publishing |
 | `S3_ENDPOINT` | `https://s3.eu-west-2.amazonaws.com` | S3 endpoint for publishing |
 | `REPORTS_DIR` | `/opt/perftest/results` | Results directory |
-| `PERF_TEST_SIGN_IN_SECRET` | none; required on perf-test | Sent on sign-in so the UI signs in its perf test user. Needed on any environment where the UI uses Entra. Set it as a CDP Portal secret. See [Sign-in](#sign-in) |
+| `PERF_TEST_SIGN_IN_SECRET` | none; required on `dev`, `test` and `perf-test` | Sent on sign-in so the UI signs in its perf test user. Set it as a CDP Portal secret. See [Sign-in](#sign-in) |
 | `DEBUG` | `false` | Logs failed sign-ins |
 
 **Load model** (plan figures unless marked):
