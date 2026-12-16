@@ -5,54 +5,58 @@
  *
  * @module settings
  */
-import {
-  IS_SMOKE,
-  numberSetting,
-  shareSetting
-} from './config.js'
+import * as config from './config.js'
 
 const PERF_TEST_GUIDE_COUNT = 19
 
-const LAUNCH_USERS = numberSetting('LAUNCH_USERS', 100, { min: 1 })
+const LAUNCH_USERS = config.numberSetting('LAUNCH_USERS', 100, { min: 1 })
 
-const UAT_USERS = numberSetting('UAT_USERS', 20, { min: 1 })
-const UAT_ACTIVE_SHARE = shareSetting('UAT_ACTIVE_SHARE', 1)
+const UAT_USERS = config.numberSetting('UAT_USERS', 20, { min: 1 })
+const UAT_ACTIVE_SHARE = config.shareSetting('UAT_ACTIVE_SHARE', 1)
 
-const MORNING_SIGN_IN_SHARE = shareSetting('MORNING_SIGN_IN_SHARE', 0.8)
-const MORNING_WINDOW_S = numberSetting('MORNING_WINDOW_S', 900, { min: 60 })
+const MORNING_SIGN_IN_SHARE = config.shareSetting('MORNING_SIGN_IN_SHARE', 0.8)
+const MORNING_WINDOW_S = config.numberSetting(
+  'MORNING_WINDOW_S', 900, { min: 60 }
+)
 
-const WORKING_DAY_S = numberSetting('WORKING_DAY_S', 27000, { min: 3600 })
+const WORKING_DAY_S = config.numberSetting(
+  'WORKING_DAY_S', 27000, { min: 3600 }
+)
 
-const SWITCH_INTERVAL_S = numberSetting('SWITCH_INTERVAL_S', 240, { min: 10 })
+const SWITCH_INTERVAL_S = config.numberSetting(
+  'SWITCH_INTERVAL_S', 240, { min: 10 }
+)
 
-const SOAK_ACTIVE_SHARE = shareSetting('SOAK_ACTIVE_SHARE', 0.5)
-const LUNCH_BUMP = numberSetting('LUNCH_BUMP', 1.5, { min: 1 })
+const SOAK_ACTIVE_SHARE = config.shareSetting('SOAK_ACTIVE_SHARE', 0.5)
+const LUNCH_BUMP = config.numberSetting('LUNCH_BUMP', 1.5, { min: 1 })
 
-const SOAK_DURATION_S = numberSetting(
+const SOAK_DURATION_S = config.numberSetting(
   'SOAK_DURATION_S', 1800, { min: 1800, max: 7200, integer: true }
 )
 
-const SEARCHES_PER_SWITCH_MIN = numberSetting(
+const SEARCHES_PER_SWITCH_MIN = config.numberSetting(
   'SEARCHES_PER_SWITCH_MIN', 1, { min: 1, max: 10, integer: true }
 )
-const SEARCHES_PER_SWITCH_MAX = numberSetting(
+const SEARCHES_PER_SWITCH_MAX = config.numberSetting(
   'SEARCHES_PER_SWITCH_MAX', 2,
   { min: SEARCHES_PER_SWITCH_MIN, max: 10, integer: true }
 )
 
-const PINNED_GUIDES_ON_ARRIVAL = numberSetting(
+const PINNED_GUIDES_ON_ARRIVAL = config.numberSetting(
   'PINNED_GUIDES_ON_ARRIVAL', 3, { min: 1, max: 20, integer: true }
 )
 
-const THINK_TIME_MIN_S = numberSetting(
-  'THINK_TIME_MIN_S', IS_SMOKE ? 1 : 5, { max: 600 }
+const THINK_TIME_MIN_S = config.numberSetting(
+  'THINK_TIME_MIN_S', config.IS_SMOKE ? 1 : 5, { max: 600 }
 )
-const THINK_TIME_MAX_S = numberSetting(
-  'THINK_TIME_MAX_S', IS_SMOKE ? 2 : 30, { min: THINK_TIME_MIN_S, max: 600 }
+const THINK_TIME_MAX_S = config.numberSetting(
+  'THINK_TIME_MAX_S',
+  config.IS_SMOKE ? 2 : 30,
+  { min: THINK_TIME_MIN_S, max: 600 }
 )
 
-const SWITCHER_WEIGHT = shareSetting('SWITCHER_WEIGHT', 1)
-const SINGLE_GUIDE_WEIGHT = shareSetting('SINGLE_GUIDE_WEIGHT', 0)
+const SWITCHER_WEIGHT = config.shareSetting('SWITCHER_WEIGHT', 1)
+const SINGLE_GUIDE_WEIGHT = config.shareSetting('SINGLE_GUIDE_WEIGHT', 0)
 
 if (Math.abs(SWITCHER_WEIGHT + SINGLE_GUIDE_WEIGHT - 1) > 1e-9) {
   throw new Error(
@@ -61,7 +65,7 @@ if (Math.abs(SWITCHER_WEIGHT + SINGLE_GUIDE_WEIGHT - 1) > 1e-9) {
   )
 }
 
-const MIN_GUIDES = numberSetting(
+const MIN_GUIDES = config.numberSetting(
   'MIN_GUIDES',
   __ENV.ENVIRONMENT === 'perf-test'
     ? PERF_TEST_GUIDE_COUNT
@@ -69,13 +73,13 @@ const MIN_GUIDES = numberSetting(
   { min: PINNED_GUIDES_ON_ARRIVAL, integer: true }
 )
 
-const MIN_SEARCHABLE_SHARE = shareSetting('MIN_SEARCHABLE_SHARE', 1)
+const MIN_SEARCHABLE_SHARE = config.shareSetting('MIN_SEARCHABLE_SHARE', 1)
 
-const NO_RESULT_TERM_SHARE = shareSetting('NO_RESULT_TERM_SHARE', 0.1)
-const GENERIC_TERM_SHARE = shareSetting('GENERIC_TERM_SHARE', 0.2)
-const GUIDE_SEARCH_SHARE = shareSetting('GUIDE_SEARCH_SHARE', 0.5)
-const SECTION_OPEN_SHARE = shareSetting('SECTION_OPEN_SHARE', 0.5)
-const RECENTLY_OPENED_SHARE = shareSetting('RECENTLY_OPENED_SHARE', 0.1)
+const NO_RESULT_TERM_SHARE = config.shareSetting('NO_RESULT_TERM_SHARE', 0.1)
+const GENERIC_TERM_SHARE = config.shareSetting('GENERIC_TERM_SHARE', 0.2)
+const GUIDE_SEARCH_SHARE = config.shareSetting('GUIDE_SEARCH_SHARE', 0.5)
+const SECTION_OPEN_SHARE = config.shareSetting('SECTION_OPEN_SHARE', 0.5)
+const RECENTLY_OPENED_SHARE = config.shareSetting('RECENTLY_OPENED_SHARE', 0.1)
 
 if (NO_RESULT_TERM_SHARE + GENERIC_TERM_SHARE > 1) {
   throw new Error(
@@ -83,24 +87,24 @@ if (NO_RESULT_TERM_SHARE + GENERIC_TERM_SHARE > 1) {
   )
 }
 
-const UPLOAD_COUNT = numberSetting(
+const UPLOAD_COUNT = config.numberSetting(
   'UPLOAD_COUNT', 1, { min: 1, max: 20, integer: true }
 )
-const UPLOAD_POLL_INTERVAL_S = numberSetting(
+const UPLOAD_POLL_INTERVAL_S = config.numberSetting(
   'UPLOAD_POLL_INTERVAL_S', 5, { min: 1 }
 )
-const UPLOAD_POLL_TIMEOUT_S = numberSetting(
+const UPLOAD_POLL_TIMEOUT_S = config.numberSetting(
   'UPLOAD_POLL_TIMEOUT_S', 120, { min: 10 }
 )
-const UPLOAD_SEARCH_POLL_INTERVAL_S = numberSetting(
+const UPLOAD_SEARCH_POLL_INTERVAL_S = config.numberSetting(
   'UPLOAD_SEARCH_POLL_INTERVAL_S', 10, { min: 1 }
 )
-const UPLOAD_SEARCHABLE_TIMEOUT_S = numberSetting(
+const UPLOAD_SEARCHABLE_TIMEOUT_S = config.numberSetting(
   'UPLOAD_SEARCHABLE_TIMEOUT_S', 300, { min: 10 }
 )
 
-const STEP_ALLOWANCE_S = numberSetting('STEP_ALLOWANCE_S', 2, { min: 0 })
-const VU_HEADROOM = numberSetting('VU_HEADROOM', 1.5, { min: 1 })
+const STEP_ALLOWANCE_S = config.numberSetting('STEP_ALLOWANCE_S', 2, { min: 0 })
+const VU_HEADROOM = config.numberSetting('VU_HEADROOM', 1.5, { min: 1 })
 
 export {
   GENERIC_TERM_SHARE,

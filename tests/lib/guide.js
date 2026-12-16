@@ -7,10 +7,10 @@
 import { check } from 'k6'
 import http from 'k6/http'
 
-import { guideFullLoad } from './metrics.js'
-import { guidePage } from './pages.js'
-import { htmlOf, tagged, uiUrl } from './requests.js'
-import { getPage } from './session.js'
+import * as metrics from './metrics.js'
+import * as pages from './pages.js'
+import * as requests from './requests.js'
+import * as session from './session.js'
 import { fetchStaticAssets } from './static-assets.js'
 
 /**
@@ -60,9 +60,9 @@ function fetchImages (images) {
 
   const responses = http.batch(images.map((path) => [
     'GET',
-    uiUrl(path),
+    requests.uiUrl(path),
     null,
-    tagged('guide_image', 'image', { responseType: 'none' })
+    requests.tagged('guide_image', 'image', { responseType: 'none' })
   ]))
 
   responses.forEach((res) => check(res, {
@@ -76,7 +76,8 @@ function fetchImages (images) {
  * Static files are fetched afterwards, once per virtual user, outside the
  * guide_full_load timing.
  *
- * @param {{ id: string, title: string }} guide - The guide to open.
+ * @param {{ id: string, title: string, size: string }} guide - The guide to
+ *   open.
  * @param {object} [options] - Optional search words and section.
  * @param {string} [options.q] - Words searched for, as a search result link
  *   carries them.
@@ -85,15 +86,18 @@ function fetchImages (images) {
  */
 function openGuide (guide, { q, section } = {}) {
   const name = q ? 'guide_page_with_search' : 'guide_page'
-  const openedAt = { guide_open: openKind(q, section) }
+  const openedAt = {
+    guide_open: openKind(q, section),
+    guide_size: guide.size
+  }
   const started = Date.now()
 
-  const res = getPage(
+  const res = session.getPage(
     guidePath(guide.id, { q, section }),
-    tagged(name, 'guide', { responseType: 'text', tags: openedAt })
+    requests.tagged(name, 'guide', { responseType: 'text', tags: openedAt })
   )
-  const doc = htmlOf(res)
-  const page = guidePage(doc, guide.id)
+  const doc = requests.htmlOf(res)
+  const page = pages.guidePage(doc, guide.id)
 
   const shown = check(res, {
     'guide page returns 200': (r) => r.status === 200,
@@ -113,7 +117,7 @@ function openGuide (guide, { q, section } = {}) {
 
   fetchImages(page.images)
 
-  guideFullLoad.add(Date.now() - started, openedAt)
+  metrics.guideFullLoad.add(Date.now() - started, openedAt)
 
   fetchStaticAssets(doc)
 

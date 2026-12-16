@@ -11,36 +11,10 @@
  *
  * @module profiles
  */
-import { LOAD_TAGS } from '../lib/requests.js'
-import {
-  LAUNCH_USERS,
-  LUNCH_BUMP,
-  SINGLE_GUIDE_WEIGHT,
-  SOAK_ACTIVE_SHARE,
-  SOAK_DURATION_S,
-  SWITCHER_WEIGHT,
-  UAT_ACTIVE_SHARE,
-  UAT_USERS,
-  UPLOAD_COUNT
-} from '../lib/settings.js'
-import {
-  daytimeArrivalsPerHour,
-  MORNING_ARRIVAL_S,
-  morningArrivalsPerHour,
-  rate,
-  RATE_UNIT,
-  SINGLE_GUIDE_S,
-  SWITCHER_S,
-  switchesPerHour,
-  UPLOAD_MAX_S,
-  vusFor
-} from './load-model.js'
-import {
-  scoped,
-  thresholds,
-  UPLOAD_SCENARIO,
-  uploadThresholds
-} from './thresholds.js'
+import * as requests from '../lib/requests.js'
+import * as settings from '../lib/settings.js'
+import * as loadModel from './load-model.js'
+import * as thresholds from './thresholds.js'
 
 /** The plan holds 30 min; 10 is enough at launch's scale. */
 const SPIKE_RAMP = 2 * 60
@@ -49,17 +23,25 @@ const RAMP_DOWN = 2 * 60
 
 const SOAK_RAMP = 2 * 60
 const SOAK_BUMP_RAMP = 2 * 60
-const SOAK_S = SOAK_DURATION_S
+const SOAK_S = settings.SOAK_DURATION_S
 const SOAK_HOLDS_S = SOAK_S - SOAK_RAMP - 2 * SOAK_BUMP_RAMP - RAMP_DOWN
 const SOAK_HOLD_PARTS = { morning: 8, lunch: 6, afternoon: 8 }
 const SOAK_HOLD_TOTAL = Object.values(SOAK_HOLD_PARTS)
   .reduce((sum, part) => sum + part, 0)
 
-const soakHold = (part) =>
-  Math.round(SOAK_HOLDS_S * SOAK_HOLD_PARTS[part] / SOAK_HOLD_TOTAL)
 const SOAK_MORNING = soakHold('morning')
 const SOAK_LUNCH = soakHold('lunch')
 const SOAK_AFTERNOON = SOAK_HOLDS_S - SOAK_MORNING - SOAK_LUNCH
+
+/**
+ * A part of the soak's share of its hold time.
+ *
+ * @param {'morning' | 'lunch' | 'afternoon'} part - The part of the day.
+ * @returns {number} Seconds.
+ */
+function soakHold (part) {
+  return Math.round(SOAK_HOLDS_S * SOAK_HOLD_PARTS[part] / SOAK_HOLD_TOTAL)
+}
 
 const SMOKE_READER_MAX_DURATION = '2m'
 
@@ -108,7 +90,7 @@ function stage (seconds, perHour) {
 function arrivals (exec, stages, iterationS) {
   const rated = stages.map((each) => ({
     duration: each.duration,
-    target: each.target === 0 ? 0 : rate(each.target)
+    target: each.target === 0 ? 0 : loadModel.rate(each.target)
   }))
   const peak = Math.max(...rated.map((each) => each.target))
 
@@ -116,10 +98,10 @@ function arrivals (exec, stages, iterationS) {
     executor: 'ramping-arrival-rate',
     exec,
     startRate: 0,
-    timeUnit: RATE_UNIT,
+    timeUnit: loadModel.RATE_UNIT,
     stages: rated,
-    preAllocatedVUs: vusFor(peak, iterationS),
-    tags: LOAD_TAGS
+    preAllocatedVUs: loadModel.vusFor(peak, iterationS),
+    tags: requests.LOAD_TAGS
   }
 }
 
@@ -133,18 +115,25 @@ function arrivals (exec, stages, iterationS) {
  */
 function readerScenarios (arrivalStages, switchStages) {
   const switchJourneys = [
-    ['switcher', 'switcher', SWITCHER_WEIGHT, SWITCHER_S],
-    ['single_guide', 'singleGuide', SINGLE_GUIDE_WEIGHT, SINGLE_GUIDE_S]
+    ['switcher', 'switcher', settings.SWITCHER_WEIGHT, loadModel.SWITCHER_S],
+    [
+      'single_guide',
+      'singleGuide',
+      settings.SINGLE_GUIDE_WEIGHT,
+      loadModel.SINGLE_GUIDE_S
+    ]
   ].filter(([, , weight]) => weight > 0)
 
-  const weighted = (weight) => switchStages.map((each) => ({
-    ...each,
-    target: each.target * weight
-  }))
+  function weighted (weight) {
+    return switchStages.map((each) => ({
+      ...each,
+      target: each.target * weight
+    }))
+  }
 
   return {
     morning_arrival: arrivals('morningArrival', arrivalStages,
-      MORNING_ARRIVAL_S),
+      loadModel.MORNING_ARRIVAL_S),
     ...Object.fromEntries(switchJourneys.map(([name, exec, weight, s]) => [
       name,
       arrivals(exec, weighted(weight), s)
@@ -161,8 +150,8 @@ function readerScenarios (arrivalStages, switchStages) {
  * @returns {object} k6 options.
  */
 function spike (levelUsers) {
-  const arrivalPeak = morningArrivalsPerHour(levelUsers)
-  const switchPeak = switchesPerHour(levelUsers)
+  const arrivalPeak = loadModel.morningArrivalsPerHour(levelUsers)
+  const switchPeak = loadModel.switchesPerHour(levelUsers)
 
   return {
     scenarios: readerScenarios(
@@ -177,7 +166,7 @@ function spike (levelUsers) {
         stage(RAMP_DOWN, 0)
       ]
     ),
-    thresholds: thresholds()
+    thresholds: thresholds.forReaders()
   }
 }
 
@@ -193,23 +182,25 @@ function spike (levelUsers) {
  * @param {number} [activeShare] - Share of them reading guides at a time.
  * @returns {object} k6 options.
  */
-function soak (levelUsers, activeShare = SOAK_ACTIVE_SHARE) {
-  const day = (base) => [
-    stage(SOAK_RAMP, base),
-    stage(SOAK_MORNING, base),
-    stage(SOAK_BUMP_RAMP, base * LUNCH_BUMP),
-    stage(SOAK_LUNCH, base * LUNCH_BUMP),
-    stage(SOAK_BUMP_RAMP, base),
-    stage(SOAK_AFTERNOON, base),
-    stage(RAMP_DOWN, 0)
-  ]
+function soak (levelUsers, activeShare = settings.SOAK_ACTIVE_SHARE) {
+  function day (base) {
+    return [
+      stage(SOAK_RAMP, base),
+      stage(SOAK_MORNING, base),
+      stage(SOAK_BUMP_RAMP, base * settings.LUNCH_BUMP),
+      stage(SOAK_LUNCH, base * settings.LUNCH_BUMP),
+      stage(SOAK_BUMP_RAMP, base),
+      stage(SOAK_AFTERNOON, base),
+      stage(RAMP_DOWN, 0)
+    ]
+  }
 
   return {
     scenarios: readerScenarios(
-      day(daytimeArrivalsPerHour(levelUsers)),
-      day(switchesPerHour(levelUsers * activeShare))
+      day(loadModel.daytimeArrivalsPerHour(levelUsers)),
+      day(loadModel.switchesPerHour(levelUsers * activeShare))
     ),
-    thresholds: thresholds({ abortOnFail: true })
+    thresholds: thresholds.forReaders({ abortOnFail: true })
   }
 }
 
@@ -228,7 +219,7 @@ function oneUser (exec, maxDuration, iterations = 1) {
     vus: 1,
     iterations,
     maxDuration,
-    tags: LOAD_TAGS
+    tags: requests.LOAD_TAGS
   }
 }
 
@@ -241,11 +232,13 @@ function oneUser (exec, maxDuration, iterations = 1) {
 function upload () {
   return {
     scenarios: {
-      [UPLOAD_SCENARIO]: oneUser(
-        'uploadGuide', `${UPLOAD_COUNT * UPLOAD_MAX_S}s`, UPLOAD_COUNT
+      [thresholds.UPLOAD_SCENARIO]: oneUser(
+        'uploadGuide',
+        `${settings.UPLOAD_COUNT * loadModel.UPLOAD_MAX_S}s`,
+        settings.UPLOAD_COUNT
       )
     },
-    thresholds: uploadThresholds()
+    thresholds: thresholds.forUpload()
   }
 }
 
@@ -263,10 +256,10 @@ function smoke () {
       single_guide: oneUser('singleGuide', SMOKE_READER_MAX_DURATION)
     },
     thresholds: {
-      ...thresholds(),
-      [scoped('checks', LOAD_TAGS)]: ['rate==1.0'],
-      [scoped('http_req_failed', LOAD_TAGS)]: ['rate==0'],
-      [scoped('sign_in_again', LOAD_TAGS)]: ['count==0'],
+      ...thresholds.forReaders(),
+      [thresholds.scoped('checks', requests.LOAD_TAGS)]: ['rate==1.0'],
+      [thresholds.scoped('http_req_failed', requests.LOAD_TAGS)]: ['rate==0'],
+      [thresholds.scoped('sign_in_again', requests.LOAD_TAGS)]: ['count==0'],
       ...SMOKE_MUST_REQUEST
     }
   }
@@ -274,9 +267,9 @@ function smoke () {
 
 const PROFILES = {
   smoke,
-  spike_launch: () => spike(LAUNCH_USERS),
-  soak_launch: () => soak(LAUNCH_USERS),
-  uat: () => soak(UAT_USERS, UAT_ACTIVE_SHARE),
+  spike_launch: () => spike(settings.LAUNCH_USERS),
+  soak_launch: () => soak(settings.LAUNCH_USERS),
+  uat: () => soak(settings.UAT_USERS, settings.UAT_ACTIVE_SHARE),
   upload
 }
 
@@ -289,7 +282,16 @@ const PROFILES = {
  */
 function profileOptions (name) {
   if (PROFILES[name]) {
-    return { ...COMMON_OPTIONS, ...PROFILES[name]() }
+    const profile = PROFILES[name]()
+
+    return {
+      ...COMMON_OPTIONS,
+      ...profile,
+      thresholds: {
+        ...profile.thresholds,
+        ...thresholds.loadFigures(Object.keys(profile.scenarios))
+      }
+    }
   }
 
   const known = Object.keys(PROFILES).join(', ')

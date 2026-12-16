@@ -7,16 +7,12 @@
  * @module single-guide
  */
 import { check, group } from 'k6'
+import exec from 'k6/execution'
 
 import { openGuide } from '../lib/guide.js'
-import {
-  htmlOf,
-  randomItem,
-  tagged,
-  textOf,
-  thinkTime
-} from '../lib/requests.js'
-import { getPage, HUB_HEADING, isSignedIn, signIn } from '../lib/session.js'
+import * as guideSizes from '../lib/guide-sizes.js'
+import * as requests from '../lib/requests.js'
+import * as session from '../lib/session.js'
 
 /**
  * Lands on the hub: by signing in the first time, then with the session.
@@ -24,15 +20,16 @@ import { getPage, HUB_HEADING, isSignedIn, signIn } from '../lib/session.js'
  * @returns {boolean} Whether the hub loaded signed in.
  */
 function landOnHub () {
-  if (!isSignedIn()) {
-    return signIn().ok
+  if (!session.isSignedIn()) {
+    return session.signIn().ok
   }
 
-  const res = getPage('/hub', tagged('hub', 'hub'))
+  const res = session.getPage('/hub', requests.tagged('hub', 'hub'))
 
   return check(res, {
     'hub shows the hub heading': (r) =>
-      r.status === 200 && textOf(htmlOf(r), 'h1') === HUB_HEADING
+      r.status === 200 &&
+      requests.textOf(requests.htmlOf(r), 'h1') === session.HUB_HEADING
   })
 }
 
@@ -46,9 +43,14 @@ function singleGuide (data) {
     return
   }
 
-  thinkTime()
+  requests.thinkTime()
 
-  group('Open a guide', () => openGuide(randomItem(data.guides)))
+  const [guide] = guideSizes.guidesForTurn(
+    data.guides,
+    exec.scenario.iterationInTest
+  )
+
+  group('Open a guide', () => openGuide(guide))
 }
 
 export { singleGuide }

@@ -25,9 +25,9 @@ Standards for writing the tests are in the Claude Code skill at [.claude/skills/
 
    | File | What it is |
    | --- | --- |
-   | `index.html` | HTML report ([k6-reporter](https://github.com/benc-uk/k6-reporter)). The CDP Portal shows this page from the root of the published results |
+   | `index.html` | HTML report ([k6-reporter](https://github.com/benc-uk/k6-reporter)), with a "What was tested" table listing every threshold's target, actual figure and result, the run's details, its planned and completed load, and a "Guides by size" table. It links to `dashboard.html` when there is one. The CDP Portal shows this page from the root of the published results |
    | `summary.json` | k6's full end-of-test summary data |
-   | `junit.xml` | One test case per threshold |
+   | `junit.xml` | One test case per threshold, named as in that table |
    | `run-info.json` | Run ID, environment, profile, k6 version and start time |
    | `logs/k6.log` | The full k6 console output |
    | `dashboard.html` | k6 web dashboard report with time-series charts. Skipped on short runs such as smoke |
@@ -45,18 +45,20 @@ Every request goes to the UI, except the upload journey's one browser POST to cd
 
 | Journey | One iteration | Sign-in |
 | --- | --- | --- |
-| `morning-arrival` | A caseworker starting their day: sign in, `/hub`, the Pinned page, then open the 3 pinned guides | Every iteration, with an emptied cookie jar |
-| `switcher` | One guide switch: 1–2 searches (sometimes the second one inside a guide), then open a result from the last results page, with `?q=` and sometimes `&section=`. Now and then the Recently opened page first. In smoke it follows a fixed plan instead (see Profiles) | Once per virtual user |
+| `morning-arrival` | A caseworker starting their day: sign in, `/hub`, the Pinned page, then open 3 guides, the next in turn | Every iteration, with an emptied cookie jar |
+| `switcher` | One guide switch: 1–2 searches (sometimes the second one inside a guide), then open a result from the last results page (the next guide in turn, if it is listed), with `?q=` and sometimes `&section=`. Now and then the Recently opened page first. In smoke it follows a fixed plan instead (see Profiles) | Once per virtual user |
 | `single-guide` | `/hub`, then open one guide and stay (an open guide makes no requests) | Once per virtual user |
 | `upload-guide` | An editor uploads `tests/data/mock-guide.docx`, answers the details and converts it, then waits for search to show the new version | Once per virtual user |
 
 - Virtual users keep their cookie jar between iterations (`noCookiesReset: true`; k6 empties it each iteration by default). Any page that redirects to `/` makes the virtual user sign in again (counted in `sign_in_again`; setup's own are tagged `phase:setup`). Smoke requires none in its journeys; under load, a count above 0 means the UI lost sessions.
 - **Opening a guide** fetches the page, then **all** of its images in parallel, every time: a cold-cache worst case. Static files (CSS, app JS, logo, guide JS bundles) are fetched once per virtual user.
 - **Guides are found at run time.** `setup()` signs in, clears any hub filter with the page's own link, checks the "N guides" heading matches the links, and opens each guide for its section headings. Guides titled `PERF TEST…` are left out. No guide titles are committed.
+- **Guides are measured and mixed by size.** `setup()` adds up each guide's page and images (image sizes come from `HEAD` requests, so nothing is downloaded) and splits the guides into small, medium and large thirds. The sizes are relative to the guides found, not fixed limits. The report's "Guides by size" table shows how often each size was opened.
+- **Virtual users open different guides.** Each iteration takes the next guides in turn, small, medium then large, and every guide is used before any repeats (`guidesForTurn`). `morning-arrival` takes 3 a time. It opens those rather than the pinned guides, because every virtual user shares one user's pins. `switcher` takes one: it searches for that guide's own words and opens it if the results list it. Otherwise, such as after a search for a common word, it opens another result, so its spread is close to even but not exact.
 - **Search terms** are the titles and headings of guides search can find, as phrases, single words from those headings, and `tests/data/search-terms.json` (generic and no-result terms). They give search a realistic mix of costs.
 - **Index coverage** is checked once in `setup()`: it searches for each guide's title and logs any it can't find. Fewer than `MIN_SEARCHABLE_SHARE` found (all of them by default) fails the run before the load starts: an empty or partial index would leave out result pages, searches in a guide and opening guides from results.
 - **Search checks tell a working search from an empty one.** Every search must show search results (not the guide list the UI falls back to when search fails) with a count. A title must list its own guide; a heading or word from a searchable guide must find at least one guide; a no-result term must say no guides have it; a search inside a guide must find matches and link only to that guide. Generic terms may find anything. Ranking and relevance are for the journey tests.
-- **Pins:** `setup()` pins 3 guides and checks `/hub/pinned` lists them; `teardown()` unpins only what the run pinned. Nothing is pinned during the load.
+- **Pins:** `setup()` pins 3 guides of different sizes and checks `/hub/pinned` lists them; `teardown()` unpins only what the run pinned. Nothing is pinned during the load.
 - **Uploads go live at once and can't be deleted**, so each upload adds a version to one dedicated guide, `PERF TEST k6 upload guide`, found with the new-or-update page's own title search. It is created only if it doesn't exist. Each version's title carries a unique token; the journey searches for the guide's title until the result shows that token. Form values (schemes, systems, audiences) are read from the forms, never hard-coded.
 
 ## Profiles
@@ -86,6 +88,8 @@ Both reader scenarios use `ramping-arrival-rate`, with rates in iterations an ho
 
 ## Thresholds
 
+The report's "What was tested" table lists these in plain English. The targets come from the run's thresholds, and the labels from `tests/lib/threshold-results.js`. A threshold the run recorded nothing for passes in k6, so the table shows it as "Not tested" (and `junit.xml` as skipped).
+
 From the plan's targets table. Every request has a `name` tag (one per URL pattern) and a `type` tag.
 
 | `name` | `type` | p95 | p99 | Errors |
@@ -93,12 +97,13 @@ From the plan's targets table. Every request has a `name` tag (one per URL patte
 | `sign_in` | sign-in | 1 s | 2 s | <1% |
 | `hub`, `hub_pinned`, `hub_recently_opened` | hub | 500 ms | 1 s | <1% |
 | `hub_search`, `guide_search`, overall and for each `term_kind` | search | 1 s | 2 s | <1% |
-| `guide_page`, `guide_page_with_search` | guide | 800 ms | 1.5 s | <0.1% |
+| `guide_page`, `guide_page_with_search` | guide | 800 ms | 1.5 s | <1% |
 | `guide_image` | image | report only | | <1% |
 | `static_asset` | static | report only | | |
 | `upload_*` | upload | report only | | |
 
-- **The guide-open target applies to the guide page request**, as the team decided (discovery §12, question 8). **`guide_full_load`** (a custom trend: requesting a guide page until its last image has loaded) is report-only. It and the guide page requests are tagged `guide_open` (`plain`, `with_search` or `section`).
+- **The guide-open target applies to the guide page request**, as the team decided (discovery §12, question 8). **`guide_full_load`** (a custom trend: requesting a guide page until its last image has loaded) is report-only. It and the guide page requests are tagged `guide_open` (`plain`, `with_search` or `section`) and `guide_size` (`small`, `medium` or `large`). Every reader run must open each size at least once, or it fails. The timings by size are report-only: their thresholds (`REPORT_ONLY`) can't fail, and exist because k6 only reports a tag's figures if it has a threshold.
+- **The guide-open error limit is 1%, not the plan's 0.1%.** A launch-sized run opens only a few hundred guides, so at 0.1% a single failed request would fail it.
 - Image targets will be set from the first baseline.
 - Overall, for the scenarios' work only (`phase:load`): `http_req_duration` p95 under 1 s and p99 under 2 s; `http_req_failed` under 1%; `checks` above 99%. `dropped_iterations` zero.
 - Every `setup()` and `teardown()` check (`phase:setup`) must pass.
@@ -183,7 +188,7 @@ Every setting comes from the environment (`-e NAME=value`, or the container's en
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `THINK_TIME_MIN_S`, `THINK_TIME_MAX_S` | `5`, `30` (smoke: `1`, `2`) | Random think time between steps, never at the end of an iteration |
-| `PINNED_GUIDES_ON_ARRIVAL` | `3` | Guides pinned in setup and opened on arrival |
+| `PINNED_GUIDES_ON_ARRIVAL` | `3` | Guides pinned in setup, and how many each arrival opens |
 | `SEARCHES_PER_SWITCH_MIN`, `SEARCHES_PER_SWITCH_MAX` | `1`, `2` | Searches before each guide |
 | `NO_RESULT_TERM_SHARE`, `GENERIC_TERM_SHARE` | `0.1`, `0.2` | Our choice: share of searches using committed terms; the rest use discovered terms |
 | `GUIDE_SEARCH_SHARE` | `0.5` | Our choice: chance a later search looks inside a guide found earlier |
@@ -202,7 +207,8 @@ main.js                 entry point: profile, setup (find and pin guides), teard
 tests/
   scenarios/            one file per journey
   lib/                  config, settings, session (sign-in), pages (HTML parsing), guide, search,
-                        static assets, pins, guide discovery, metrics, summary (report files)
+                        static assets, pins, guide discovery, metrics, summary (report files),
+                        threshold results, guide sizes and turns, report tables, run report
   profiles/             profiles, load model (rates and VU sizing), thresholds
   data/                 search-terms.json; mock-guide.docx once the team adds it
 eslint.config.js        lint config (dev only, with package.json and .npmrc)

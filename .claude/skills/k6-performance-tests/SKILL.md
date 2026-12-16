@@ -121,7 +121,8 @@ k6 isn't Node, so these exceptions apply:
 - **Default export:** k6 runs `export default function` when a scenario has no `exec`. Avoid needing it: give every scenario an `exec` that points at a named export. Then the style guide's ban on default exports holds.
 - **k6 lifecycle exports:** `options`, `setup`, `teardown`, `handleSummary` and the scenario functions must be named exports from `main.js`. The style guide's `export { ... }` block at the bottom of the file works for them.
 - **Imports:** "external libraries" means `k6/*` built-ins and the modules the Dockerfile downloads into `vendor/`. k6 test code has no npm runtime dependencies.
-- **npm:** `package.json` and `.npmrc` (`save-exact=true`, `ignore-scripts=true`) are only for dev tooling, such as ESLint and neostandard, with exact versions pinned. The k6 scripts must never import from `node_modules`.
+- **Namespace imports:** import our own modules whole (`import * as settings from '../lib/settings.js'`, then `settings.LAUNCH_USERS`), named after the file in camelCase. Use a named import only for a module with a single export, for k6's and vendored modules, and for the journeys `main.js` re-exports to k6. Don't name a local variable after a namespace. This is our choice: the AICE style guide has no rule on it.
+- **npm:** `package.json` and `.npmrc` (`save-exact=true`, `ignore-scripts=true`, `min-release-age=7`) are only for dev tooling, such as ESLint and neostandard, with exact versions pinned. The k6 scripts must never import from `node_modules`.
 - **Testing:** the style guide's Vitest rules apply only if you write unit tests for pure helpers in `lib/`. The k6 scripts themselves are checked by a smoke run.
 
 On top of the style guide:
@@ -137,6 +138,7 @@ On top of the style guide:
 
 - Every run writes these files to one results directory: `index.html`, `summary.json`, `junit.xml`, `run-info.json` and `logs/k6.log`, plus `dashboard.html` on longer runs. `index.html` must sit at the root, because that's the page the CDP Portal shows.
 - `handleSummary` is built by `buildHandleSummary()` in `tests/lib/summary.js` and exported from `main.js`. Don't write a separate `handleSummary` in a scenario.
+- The report's "What was tested" table lists every threshold in plain English. When you add a threshold on a new request name, tag value or metric, add its label to `tests/lib/threshold-results.js`. Keep targets out of group and check names.
 - Don't make k6's web dashboard export the `index.html`. It skips its report on short runs, which would leave smoke runs with no report.
 - A run passes only if every threshold passes. The exit code must reflect that, and `entrypoint.sh` passes k6's exit code through.
 - `run-info.json` records the run ID, environment, profile, k6 version and start time. The commit SHA isn't recorded yet.

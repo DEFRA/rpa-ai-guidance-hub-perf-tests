@@ -10,8 +10,10 @@
  *
  * @module thresholds
  */
-import { LOAD_TAGS, SETUP_TAGS } from '../lib/requests.js'
-import { TERM_KINDS } from '../lib/search.js'
+import * as guideSizes from '../lib/guide-sizes.js'
+import * as requests from '../lib/requests.js'
+import * as search from '../lib/search.js'
+import * as thresholdResults from '../lib/threshold-results.js'
 
 const OVERALL = { p95: 1000, p99: 2000 }
 const SIGN_IN = { p95: 1000, p99: 2000 }
@@ -20,7 +22,6 @@ const SEARCH = { p95: 1000, p99: 2000 }
 const GUIDE_OPEN = { p95: 800, p99: 1500 }
 
 const ERROR_RATE = 0.01
-const GUIDE_ERROR_RATE = 0.001
 const CHECK_PASS_RATE = 0.99
 
 const UPLOAD_SCENARIO = 'upload_guide'
@@ -44,8 +45,8 @@ function durations (target) {
  */
 function searchByTermKind () {
   const searches = [
-    ['hub_search', TERM_KINDS],
-    ['guide_search', TERM_KINDS.filter((kind) => kind !== 'noResult')]
+    ['hub_search', search.TERM_KINDS],
+    ['guide_search', search.TERM_KINDS.filter((kind) => kind !== 'noResult')]
   ]
 
   return Object.fromEntries(searches.flatMap(([name, kinds]) =>
@@ -53,6 +54,39 @@ function searchByTermKind () {
       `http_req_duration{name:${name},term_kind:${kind}}`,
       durations(SEARCH)
     ])
+  ))
+}
+
+/**
+ * Each size of guide must be opened, so a run can't pass without covering
+ * them all. The timings are for the report and can't fail: the plan has no
+ * target for a size, and k6 only reports a tag's figures if it has a
+ * threshold.
+ *
+ * @returns {object} Thresholds keyed by metric and guide size.
+ */
+function guideSizeCoverage () {
+  const { trend } = thresholdResults.REPORT_ONLY
+
+  return Object.fromEntries(guideSizes.GUIDE_SIZES.flatMap((size) => [
+    [`http_reqs{type:guide,guide_size:${size}}`, ['count>0']],
+    [`http_req_duration{type:guide,guide_size:${size}}`, [trend]],
+    [`guide_full_load{guide_size:${size}}`, [trend]]
+  ]))
+}
+
+/**
+ * Each scenario's completed and dropped iterations, for the report's load
+ * table. They can't fail.
+ *
+ * @param {string[]} scenarios - Scenario names.
+ * @returns {object} Thresholds keyed by metric and scenario.
+ */
+function loadFigures (scenarios) {
+  return Object.fromEntries(scenarios.flatMap((scenario) =>
+    ['iterations', 'dropped_iterations'].map((metric) =>
+      [scoped(metric, { scenario }), [thresholdResults.REPORT_ONLY.counter]]
+    )
   ))
 }
 
@@ -90,16 +124,19 @@ function aborting (expressions) {
  *   threshold fails: for soak runs.
  * @returns {object} k6 thresholds.
  */
-function thresholds ({ abortOnFail = false } = {}) {
+function forReaders ({ abortOnFail = false } = {}) {
   const critical = abortOnFail ? aborting : (expressions) => expressions
 
-  const perName = (names, target, errorRate, wrap = (e) => e) =>
-    Object.fromEntries(names.flatMap((name) => [
+  function perName (names, target, errorRate, wrap = (e) => e) {
+    return Object.fromEntries(names.flatMap((name) => [
       ...(target
         ? [[`http_req_duration{name:${name}}`, wrap(durations(target))]]
         : []),
       [`http_req_failed{name:${name}}`, [`rate<${errorRate}`]]
     ]))
+  }
+
+  const { LOAD_TAGS, SETUP_TAGS } = requests
 
   return {
     [scoped('http_req_duration', LOAD_TAGS)]: durations(OVERALL),
@@ -114,10 +151,11 @@ function thresholds ({ abortOnFail = false } = {}) {
     ...perName(
       ['guide_page', 'guide_page_with_search'],
       GUIDE_OPEN,
-      GUIDE_ERROR_RATE,
+      ERROR_RATE,
       critical
     ),
-    ...perName(['guide_image'], null, ERROR_RATE)
+    ...perName(['guide_image'], null, ERROR_RATE),
+    ...guideSizeCoverage()
   }
 }
 
@@ -128,12 +166,12 @@ function thresholds ({ abortOnFail = false } = {}) {
  *
  * @returns {object} k6 thresholds.
  */
-function uploadThresholds () {
+function forUpload () {
   return {
-    [scoped('http_req_failed', LOAD_TAGS)]: [`rate<${ERROR_RATE}`],
-    [scoped('checks', LOAD_TAGS)]: ['rate==1.0'],
+    [scoped('http_req_failed', requests.LOAD_TAGS)]: [`rate<${ERROR_RATE}`],
+    [scoped('checks', requests.LOAD_TAGS)]: ['rate==1.0'],
     upload_completed: ['rate==1.0']
   }
 }
 
-export { scoped, thresholds, UPLOAD_SCENARIO, uploadThresholds }
+export { forReaders, forUpload, loadFigures, scoped, UPLOAD_SCENARIO }

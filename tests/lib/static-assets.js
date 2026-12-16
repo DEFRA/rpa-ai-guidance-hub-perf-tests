@@ -8,8 +8,8 @@
 import { check } from 'k6'
 import http from 'k6/http'
 
-import { staticAssets } from './pages.js'
-import { tagged, uiUrl } from './requests.js'
+import * as pages from './pages.js'
+import * as requests from './requests.js'
 
 /** Finds the guide bundles, which tiptap-*.js imports rather than the HTML. */
 const MODULE_IMPORT = /(?:from|import)\s*"(\.\/[^"]+\.js)"/g
@@ -50,9 +50,9 @@ function fetchNew (paths, depth) {
 
   const responses = http.batch(wanted.map((path) => [
     'GET',
-    uiUrl(path),
+    requests.uiUrl(path),
     null,
-    tagged('static_asset', 'static', {
+    requests.tagged('static_asset', 'static', {
       responseType: path.endsWith('.js') ? 'text' : 'none'
     })
   ]))
@@ -75,7 +75,7 @@ function fetchNew (paths, depth) {
  * @param {import('k6/html').Selection | null} doc - The parsed page.
  */
 function fetchStaticAssets (doc) {
-  fetchNew(staticAssets(doc), 0)
+  fetchNew(pages.staticAssets(doc), 0)
 }
 
 export { fetchStaticAssets }

@@ -7,32 +7,17 @@
  *
  * @module load-model
  */
-import {
-  MORNING_SIGN_IN_SHARE,
-  MORNING_WINDOW_S,
-  PINNED_GUIDES_ON_ARRIVAL,
-  RECENTLY_OPENED_SHARE,
-  SEARCHES_PER_SWITCH_MAX,
-  SEARCHES_PER_SWITCH_MIN,
-  STEP_ALLOWANCE_S,
-  SWITCH_INTERVAL_S,
-  THINK_TIME_MAX_S,
-  THINK_TIME_MIN_S,
-  UPLOAD_POLL_INTERVAL_S,
-  UPLOAD_POLL_TIMEOUT_S,
-  UPLOAD_SEARCH_POLL_INTERVAL_S,
-  UPLOAD_SEARCHABLE_TIMEOUT_S,
-  VU_HEADROOM,
-  WORKING_DAY_S
-} from '../lib/settings.js'
+import * as settings from '../lib/settings.js'
 
 const RATE_UNIT = '1h'
 
 const HOUR_S = 3600
 
-const MEAN_THINK_S = (THINK_TIME_MIN_S + THINK_TIME_MAX_S) / 2
+const MEAN_THINK_S =
+  (settings.THINK_TIME_MIN_S + settings.THINK_TIME_MAX_S) / 2
 
-const MEAN_SEARCHES = (SEARCHES_PER_SWITCH_MIN + SEARCHES_PER_SWITCH_MAX) / 2
+const MEAN_SEARCHES =
+  (settings.SEARCHES_PER_SWITCH_MIN + settings.SEARCHES_PER_SWITCH_MAX) / 2
 
 /**
  * Morning sign-ins an hour while the morning window is at its peak.
@@ -43,7 +28,9 @@ const MEAN_SEARCHES = (SEARCHES_PER_SWITCH_MIN + SEARCHES_PER_SWITCH_MAX) / 2
  * @returns {number} Sign-ins an hour.
  */
 function morningArrivalsPerHour (users) {
-  return users * MORNING_SIGN_IN_SHARE / MORNING_WINDOW_S * HOUR_S
+  const signIns = users * settings.MORNING_SIGN_IN_SHARE
+
+  return signIns / settings.MORNING_WINDOW_S * HOUR_S
 }
 
 /**
@@ -55,7 +42,9 @@ function morningArrivalsPerHour (users) {
  * @returns {number} Sign-ins an hour.
  */
 function daytimeArrivalsPerHour (users) {
-  return users * (1 - MORNING_SIGN_IN_SHARE) / WORKING_DAY_S * HOUR_S
+  const signIns = users * (1 - settings.MORNING_SIGN_IN_SHARE)
+
+  return signIns / settings.WORKING_DAY_S * HOUR_S
 }
 
 /**
@@ -67,7 +56,7 @@ function daytimeArrivalsPerHour (users) {
  * @returns {number} Switches an hour.
  */
 function switchesPerHour (activeUsers) {
-  return activeUsers / SWITCH_INTERVAL_S * HOUR_S
+  return activeUsers / settings.SWITCH_INTERVAL_S * HOUR_S
 }
 
 /**
@@ -78,18 +67,18 @@ function switchesPerHour (activeUsers) {
  * @returns {number} Seconds.
  */
 function iterationSeconds (thinks, steps) {
-  return thinks * MEAN_THINK_S + steps * STEP_ALLOWANCE_S
+  return thinks * MEAN_THINK_S + steps * settings.STEP_ALLOWANCE_S
 }
 
 /** Sign-in, the Pinned page and each pinned guide, thinking after sign-in. */
 const MORNING_ARRIVAL_S = iterationSeconds(
-  1 + PINNED_GUIDES_ON_ARRIVAL, 2 + PINNED_GUIDES_ON_ARRIVAL
+  1 + settings.PINNED_GUIDES_ON_ARRIVAL, 2 + settings.PINNED_GUIDES_ON_ARRIVAL
 )
 
 /** The searches and the result opened, sometimes after Recently opened. */
 const SWITCHER_S = iterationSeconds(
-  MEAN_SEARCHES + RECENTLY_OPENED_SHARE,
-  MEAN_SEARCHES + 1 + RECENTLY_OPENED_SHARE
+  MEAN_SEARCHES + settings.RECENTLY_OPENED_SHARE,
+  MEAN_SEARCHES + 1 + settings.RECENTLY_OPENED_SHARE
 )
 
 const SINGLE_GUIDE_S = iterationSeconds(1, 2)
@@ -100,10 +89,10 @@ const UPLOAD_STEPS = 12
 
 /** The longest an upload can take, every wait timing out. */
 const UPLOAD_MAX_S = Math.ceil(
-  UPLOAD_THINKS * THINK_TIME_MAX_S +
-  UPLOAD_STEPS * STEP_ALLOWANCE_S +
-  2 * (UPLOAD_POLL_TIMEOUT_S + UPLOAD_POLL_INTERVAL_S) +
-  UPLOAD_SEARCHABLE_TIMEOUT_S + UPLOAD_SEARCH_POLL_INTERVAL_S
+  UPLOAD_THINKS * settings.THINK_TIME_MAX_S +
+  UPLOAD_STEPS * settings.STEP_ALLOWANCE_S +
+  2 * (settings.UPLOAD_POLL_TIMEOUT_S + settings.UPLOAD_POLL_INTERVAL_S) +
+  settings.UPLOAD_SEARCHABLE_TIMEOUT_S + settings.UPLOAD_SEARCH_POLL_INTERVAL_S
 )
 
 /**
@@ -115,7 +104,7 @@ const UPLOAD_MAX_S = Math.ceil(
  * @returns {number} preAllocatedVUs.
  */
 function vusFor (perHour, iterationS) {
-  return Math.ceil(perHour / HOUR_S * iterationS * VU_HEADROOM) + 1
+  return Math.ceil(perHour / HOUR_S * iterationS * settings.VU_HEADROOM) + 1
 }
 
 /**
