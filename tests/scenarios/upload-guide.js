@@ -14,38 +14,19 @@ import { check, group, sleep } from 'k6'
 import exec from 'k6/execution'
 import http from 'k6/http'
 
-import { TEST_GUIDE_TITLE_PREFIX, uploaderUrl } from '../lib/config.js'
-import {
-  uploadCompleted,
-  uploadConvertTime,
-  uploadScanTime,
-  uploadStarted,
-  uploadTimeToSearchable
-} from '../lib/metrics.js'
-import { searchResults } from '../lib/pages.js'
-import {
-  htmlOf,
-  normaliseText,
-  pathOf,
-  randomItem,
-  tagged,
-  textOf,
-  thinkTime
-} from '../lib/requests.js'
-import { ensureSignedIn, getPage, postPage } from '../lib/session.js'
-import {
-  UPLOAD_POLL_INTERVAL_S,
-  UPLOAD_POLL_TIMEOUT_S,
-  UPLOAD_SEARCH_POLL_INTERVAL_S,
-  UPLOAD_SEARCHABLE_TIMEOUT_S
-} from '../lib/settings.js'
+import * as config from '../lib/config.js'
+import * as metrics from '../lib/metrics.js'
+import * as pages from '../lib/pages.js'
+import * as requests from '../lib/requests.js'
+import * as session from '../lib/session.js'
+import * as settings from '../lib/settings.js'
 
 const DOCX_NAME = 'mock-guide.docx'
 
 const DOCX_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
-const UPLOAD_GUIDE_TITLE = `${TEST_GUIDE_TITLE_PREFIX} k6 upload guide`
+const UPLOAD_GUIDE_TITLE = `${config.TEST_GUIDE_TITLE_PREFIX} k6 upload guide`
 
 const SEARCH_UNAVAILABLE = 'Search is not available at the moment'
 
@@ -94,7 +75,7 @@ function assertUploadReady () {
  * @returns {object} Request parameters.
  */
 function step (name) {
-  return tagged(`upload_${name}`, 'upload', { redirects: 0 })
+  return requests.tagged(`upload_${name}`, 'upload', { redirects: 0 })
 }
 
 /**
@@ -107,7 +88,8 @@ function step (name) {
  */
 function redirectsTo (res, checkName, next) {
   return check(res, {
-    [checkName]: (r) => r.status === 302 && pathOf(r.headers.Location) === next
+    [checkName]: (r) => r.status === 302 &&
+      requests.pathOf(r.headers.Location) === next
   })
 }
 
@@ -120,7 +102,7 @@ function redirectsTo (res, checkName, next) {
  * @returns {boolean} True if the step was already complete.
  */
 function movedOn (res, next) {
-  return res.status === 302 && pathOf(res.headers.Location) === next
+  return res.status === 302 && requests.pathOf(res.headers.Location) === next
 }
 
 /**
@@ -132,7 +114,7 @@ function movedOn (res, next) {
  * @returns {import('k6/http').RefinedResponse} The response.
  */
 function postForm (path, fields, name) {
-  return postPage(path, fields, step(name))
+  return session.postPage(path, fields, step(name))
 }
 
 /**
@@ -179,13 +161,13 @@ function formAction (doc, field, fallback) {
  * @returns {boolean} Whether the step completed.
  */
 function pollUntilComplete (path, name) {
-  const deadline = Date.now() + UPLOAD_POLL_TIMEOUT_S * 1000
+  const deadline = Date.now() + settings.UPLOAD_POLL_TIMEOUT_S * 1000
   let state = {}
 
   while (Date.now() < deadline) {
-    sleep(UPLOAD_POLL_INTERVAL_S)
+    sleep(settings.UPLOAD_POLL_INTERVAL_S)
 
-    const res = getPage(path, step(name))
+    const res = session.getPage(path, step(name))
 
     try {
       state = res.json()
@@ -211,8 +193,10 @@ function pollUntilComplete (path, name) {
  * @returns {number | null} When the file was posted, or null on failure.
  */
 function uploadFile () {
-  const form = getPage(PAGES.form, step('form'))
-  const action = htmlOf(form)?.find('form.app-upload-panel').attr('action')
+  const form = session.getPage(PAGES.form, step('form'))
+  const action = requests.htmlOf(form)
+    ?.find('form.app-upload-panel')
+    .attr('action')
 
   const ready = check(form, {
     'upload form posts to cdp-uploader': () =>
@@ -223,11 +207,11 @@ function uploadFile () {
     return null
   }
 
-  thinkTime()
+  requests.thinkTime()
 
   const postedAt = Date.now()
   const res = http.post(
-    uploaderUrl(action),
+    config.uploaderUrl(action),
     { guidanceDocument: http.file(docx, DOCX_NAME, DOCX_TYPE) },
     step('file')
   )
@@ -247,7 +231,7 @@ function uploadFile () {
  * @returns {boolean} Whether the upload is ready for its details.
  */
 function waitForScan (postedAt) {
-  const page = getPage(PAGES.processing, step('processing'))
+  const page = session.getPage(PAGES.processing, step('processing'))
   const done = movedOn(page, PAGES.newOrUpdate) ||
     pollUntilComplete(PAGES.processingStatus, 'processing_status')
 
@@ -255,7 +239,7 @@ function waitForScan (postedAt) {
     return false
   }
 
-  uploadScanTime.add(Date.now() - postedAt)
+  metrics.uploadScanTime.add(Date.now() - postedAt)
 
   return true
 }
@@ -271,19 +255,22 @@ function waitForScan (postedAt) {
  *   guide. Undefined when the choice failed.
  */
 function chooseGuide () {
-  getPage(PAGES.newOrUpdate, step('new_or_update'))
+  session.getPage(PAGES.newOrUpdate, step('new_or_update'))
 
-  thinkTime()
+  requests.thinkTime()
 
   const query = `kind=update&q=${encodeURIComponent(UPLOAD_GUIDE_TITLE)}`
-  const res = getPage(`${PAGES.newOrUpdate}?${query}`, step('find_guide'))
-  const doc = htmlOf(res)
+  const res = session.getPage(
+    `${PAGES.newOrUpdate}?${query}`,
+    step('find_guide')
+  )
+  const doc = requests.htmlOf(res)
 
   const searched = check(res, {
     'guide search on the new-or-update page returns 200': (r) =>
       r.status === 200,
     'guide search on the new-or-update page is available': () =>
-      Boolean(doc) && !normaliseText(doc.find('form').text())
+      Boolean(doc) && !requests.normaliseText(doc.find('form').text())
         .includes(SEARCH_UNAVAILABLE)
   })
 
@@ -294,7 +281,7 @@ function chooseGuide () {
   const radios = doc ? doc.find('input[name="guideId"]').toArray() : []
   const existing = radios.find((radio) => {
     const label = doc.find(`label[for="${radio.attr('id')}"]`).text()
-    return normaliseText(label).startsWith(UPLOAD_GUIDE_TITLE)
+    return requests.normaliseText(label).startsWith(UPLOAD_GUIDE_TITLE)
   })
   const guideId = existing ? existing.attr('value') : null
 
@@ -319,19 +306,21 @@ function chooseGuide () {
  * @returns {boolean} Whether both pages took the answers.
  */
 function answerDetails (title) {
-  thinkTime()
+  requests.thinkTime()
 
-  const metadata = htmlOf(getPage(PAGES.metadata, step('metadata')))
+  const metadata = requests.htmlOf(
+    session.getPage(PAGES.metadata, step('metadata'))
+  )
   const schemes = optionsOf(metadata, 'schemes')
 
-  thinkTime()
+  requests.thinkTime()
 
   const versionNumber =
     `${Math.floor(Date.now() / 1000)}.${exec.vu.idInTest}`
   const details = postForm(formAction(metadata, 'guideTitle', PAGES.metadata), {
     guideTitle: title,
     versionNumber,
-    schemes: randomItem(schemes)
+    schemes: requests.randomItem(schemes)
   }, 'metadata_submit')
 
   if (!redirectsTo(details, 'details page takes the title, version and ' +
@@ -339,18 +328,20 @@ function answerDetails (title) {
     return false
   }
 
-  thinkTime()
+  requests.thinkTime()
 
-  const purpose = htmlOf(getPage(PAGES.purpose, step('purpose')))
+  const purpose = requests.htmlOf(
+    session.getPage(PAGES.purpose, step('purpose'))
+  )
 
-  thinkTime()
+  requests.thinkTime()
 
   const answers = postForm(formAction(purpose, 'owner', PAGES.purpose), {
     owner: 'perf-test@example.com',
     goal: 'Test record made by the k6 performance tests. Ignore it.',
     requirements: 'None',
-    systems: randomItem(optionsOf(purpose, 'systems')),
-    audience: randomItem(optionsOf(purpose, 'audience'))
+    systems: requests.randomItem(optionsOf(purpose, 'systems')),
+    audience: requests.randomItem(optionsOf(purpose, 'audience'))
   }, 'purpose_submit')
 
   return redirectsTo(answers, 'purpose page takes the owner, goal, ' +
@@ -364,14 +355,15 @@ function answerDetails (title) {
  * @returns {number | null} When conversion completed, or null on failure.
  */
 function convert () {
-  const answers = getPage(PAGES.checkAnswers, step('check_answers'))
+  const answers = session.getPage(PAGES.checkAnswers, step('check_answers'))
 
   check(answers, {
     'check answers page asks to check the details': (r) =>
-      textOf(htmlOf(r), 'h1') === 'Check the details before you convert'
+      requests.textOf(requests.htmlOf(r), 'h1') ===
+        'Check the details before you convert'
   })
 
-  thinkTime()
+  requests.thinkTime()
 
   const submittedAt = Date.now()
   const submitted = postForm(PAGES.checkAnswers, {}, 'convert')
@@ -381,7 +373,7 @@ function convert () {
     return null
   }
 
-  const page = getPage(PAGES.converting, step('converting'))
+  const page = session.getPage(PAGES.converting, step('converting'))
   const movedToConverted = movedOn(page, PAGES.converted)
 
   if (!movedToConverted &&
@@ -390,18 +382,19 @@ function convert () {
   }
 
   const convertedAt = Date.now()
-  uploadConvertTime.add(convertedAt - submittedAt)
+  metrics.uploadConvertTime.add(convertedAt - submittedAt)
 
   if (!movedToConverted) {
-    const finished = getPage(PAGES.converting, step('converting'))
+    const finished = session.getPage(PAGES.converting, step('converting'))
     redirectsTo(finished, 'converting page moves on once converted',
       PAGES.converted)
   }
 
-  const converted = getPage(PAGES.converted, step('converted'))
+  const converted = session.getPage(PAGES.converted, step('converted'))
   check(converted, {
     'converted page confirms the guidance was converted': (r) =>
-      textOf(htmlOf(r), '.govuk-panel__title') === 'Guidance converted'
+      requests.textOf(requests.htmlOf(r), '.govuk-panel__title') ===
+        'Guidance converted'
   })
 
   return convertedAt
@@ -420,15 +413,15 @@ function convert () {
  */
 function waitUntilSearchable (token, guideId, convertedAt) {
   const query = encodeURIComponent(UPLOAD_GUIDE_TITLE)
-  const deadline = Date.now() + UPLOAD_SEARCHABLE_TIMEOUT_S * 1000
+  const deadline = Date.now() + settings.UPLOAD_SEARCHABLE_TIMEOUT_S * 1000
   let found = false
 
   while (!found && Date.now() < deadline) {
-    sleep(UPLOAD_SEARCH_POLL_INTERVAL_S)
+    sleep(settings.UPLOAD_SEARCH_POLL_INTERVAL_S)
 
-    const res = getPage(`/hub?q=${query}`, step('search'))
+    const res = session.getPage(`/hub?q=${query}`, step('search'))
 
-    found = searchResults(htmlOf(res)).links.some((link) =>
+    found = pages.searchResults(requests.htmlOf(res)).links.some((link) =>
       link.text.includes(token) && (!guideId || link.guideId === guideId)
     )
   }
@@ -438,7 +431,7 @@ function waitUntilSearchable (token, guideId, convertedAt) {
   })
 
   if (found) {
-    uploadTimeToSearchable.add(Date.now() - convertedAt)
+    metrics.uploadTimeToSearchable.add(Date.now() - convertedAt)
   }
 
   return found
@@ -450,7 +443,7 @@ function waitUntilSearchable (token, guideId, convertedAt) {
  * @returns {boolean} Whether search found the new version.
  */
 function runUpload () {
-  if (!ensureSignedIn()) {
+  if (!session.ensureSignedIn()) {
     return false
   }
 
@@ -489,8 +482,8 @@ function runUpload () {
  * stops early still counts against upload_completed.
  */
 function uploadGuide () {
-  uploadStarted.add(1)
-  uploadCompleted.add(runUpload())
+  metrics.uploadStarted.add(1)
+  metrics.uploadCompleted.add(runUpload())
 }
 
 export { assertUploadReady, uploadGuide }

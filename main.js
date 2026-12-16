@@ -5,16 +5,16 @@
  *
  * @module main
  */
-import { PROFILE } from './tests/lib/config.js'
+import * as config from './tests/lib/config.js'
 import { discoverGuides } from './tests/lib/guide-discovery.js'
-import { mixtureOf } from './tests/lib/guide-sizes.js'
-import { pinGuides, unpinGuides } from './tests/lib/pins.js'
-import { searchableGuides, termsFromGuides } from './tests/lib/search.js'
-import { signIn } from './tests/lib/session.js'
-import { PINNED_GUIDES_ON_ARRIVAL } from './tests/lib/settings.js'
+import * as guideSizes from './tests/lib/guide-sizes.js'
+import * as pins from './tests/lib/pins.js'
+import * as search from './tests/lib/search.js'
+import * as session from './tests/lib/session.js'
+import * as settings from './tests/lib/settings.js'
 import { buildHandleSummary } from './tests/lib/summary.js'
 import { profileOptions } from './tests/profiles/index.js'
-import { UPLOAD_SCENARIO } from './tests/profiles/thresholds.js'
+import * as thresholds from './tests/profiles/thresholds.js'
 import { morningArrival } from './tests/scenarios/morning-arrival.js'
 import { singleGuide } from './tests/scenarios/single-guide.js'
 import { switcher } from './tests/scenarios/switcher.js'
@@ -23,9 +23,9 @@ import {
   uploadGuide
 } from './tests/scenarios/upload-guide.js'
 
-const options = profileOptions(PROFILE)
+const options = profileOptions(config.PROFILE)
 
-const isUploadRun = Boolean(options.scenarios[UPLOAD_SCENARIO])
+const isUploadRun = Boolean(options.scenarios[thresholds.UPLOAD_SCENARIO])
 
 if (isUploadRun) {
   assertUploadReady()
@@ -47,15 +47,16 @@ function setup () {
   }
 
   const guides = discoverGuides()
-  const searchable = searchableGuides(guides)
+  const searchable = search.searchableGuides(guides)
 
-  const pinnedIds = mixtureOf(guides, PINNED_GUIDES_ON_ARRIVAL)
+  const pinnedIds = guideSizes
+    .mixtureOf(guides, settings.PINNED_GUIDES_ON_ARRIVAL)
     .map((guide) => guide.id)
-  const pinnedByRun = pinGuides(pinnedIds)
+  const pinnedByRun = pins.pinGuides(pinnedIds)
 
   return {
     guides,
-    terms: termsFromGuides(searchable),
+    terms: search.termsFromGuides(searchable),
     pinnedIds,
     pinnedByRun
   }
@@ -72,8 +73,8 @@ function teardown (data) {
     return
   }
 
-  if (signIn({ setup: true }).ok) {
-    unpinGuides(data.pinnedByRun)
+  if (session.signIn({ setup: true }).ok) {
+    pins.unpinGuides(data.pinnedByRun)
   }
 }
 

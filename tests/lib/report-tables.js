@@ -4,22 +4,16 @@
  *
  * @module report-tables
  */
-import { GUIDE_SIZES, totalBytes } from './guide-sizes.js'
-import {
-  FAIL,
-  formatValue,
-  hasSamples,
-  NOT_TESTED,
-  PASS
-} from './threshold-results.js'
+import * as guideSizes from './guide-sizes.js'
+import * as thresholdResults from './threshold-results.js'
 
 const BYTES_PER_KB = 1024
 const BYTES_PER_MB = BYTES_PER_KB * 1024
 
 const RESULT_CLASSES = {
-  [PASS]: 'tested-pass',
-  [FAIL]: 'tested-fail',
-  [NOT_TESTED]: 'tested-none'
+  [thresholdResults.PASS]: 'tested-pass',
+  [thresholdResults.FAIL]: 'tested-fail',
+  [thresholdResults.NOT_TESTED]: 'tested-none'
 }
 
 const TABLE_STYLES = `
@@ -55,7 +49,8 @@ function escapeMarkup (text) {
 /**
  * Counts the results of one kind.
  *
- * @param {ReturnType<typeof thresholdResults>} results - The results.
+ * @param {ReturnType<typeof thresholdResults.fromSummary>} results - The
+ *   results.
  * @param {string} wanted - PASS, FAIL or NOT_TESTED.
  * @returns {number} How many.
  */
@@ -66,7 +61,8 @@ function countOf (results, wanted) {
 /**
  * The "What was tested" table.
  *
- * @param {ReturnType<typeof thresholdResults>} results - The results.
+ * @param {ReturnType<typeof thresholdResults.fromSummary>} results - The
+ *   results.
  * @returns {string} HTML.
  */
 function testedTable (results) {
@@ -82,9 +78,9 @@ function testedTable (results) {
     <h2>What was tested</h2>
     <table class="added">
       <caption>
-        ${countOf(results, PASS)} passed,
-        ${countOf(results, FAIL)} failed,
-        ${countOf(results, NOT_TESTED)} not tested.
+        ${countOf(results, thresholdResults.PASS)} passed,
+        ${countOf(results, thresholdResults.FAIL)} failed,
+        ${countOf(results, thresholdResults.NOT_TESTED)} not tested.
         "Not tested" means the run recorded nothing to measure, which doesn't
         fail the run.
       </caption>
@@ -134,8 +130,8 @@ function formatRange (sizes) {
  * @returns {string} Such as `103.4 ms`, or `no data`.
  */
 function p95Of (metric) {
-  return metric && hasSamples(metric)
-    ? formatValue(metric.values['p(95)'], metric)
+  return metric && thresholdResults.hasSamples(metric)
+    ? thresholdResults.formatValue(metric.values['p(95)'], metric)
     : 'no data'
 }
 
@@ -156,7 +152,7 @@ function sizeRow (size, guides, metrics) {
     <tr>
       <th scope="row">${size[0].toUpperCase()}${size.slice(1)}</th>
       <td>${guides.length}</td>
-      <td>${formatRange(guides.map(totalBytes))}</td>
+      <td>${formatRange(guides.map(guideSizes.totalBytes))}</td>
       <td>${opens}</td>
       <td>${p95Of(metrics[`http_req_duration${filter}`])}</td>
       <td>${p95Of(metrics[`guide_full_load{guide_size:${size}}`])}</td>
@@ -177,13 +173,13 @@ function guideSizeTables (data) {
     return ''
   }
 
-  const sizeRows = GUIDE_SIZES
+  const sizeRows = guideSizes.GUIDE_SIZES
     .map((size) => [size, guides.filter((guide) => guide.size === size)])
     .filter(([, sized]) => sized.length > 0)
     .map(([size, sized]) => sizeRow(size, sized, data.metrics))
 
   const guideRows = [...guides]
-    .sort((a, b) => totalBytes(b) - totalBytes(a))
+    .sort((a, b) => guideSizes.totalBytes(b) - guideSizes.totalBytes(a))
     .map((guide) => `
     <tr>
       <th scope="row">${escapeMarkup(guide.title)}</th>

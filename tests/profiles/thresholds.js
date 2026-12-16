@@ -10,10 +10,10 @@
  *
  * @module thresholds
  */
-import { GUIDE_SIZES } from '../lib/guide-sizes.js'
-import { LOAD_TAGS, SETUP_TAGS } from '../lib/requests.js'
-import { TERM_KINDS } from '../lib/search.js'
-import { REPORT_ONLY } from '../lib/threshold-results.js'
+import * as guideSizes from '../lib/guide-sizes.js'
+import * as requests from '../lib/requests.js'
+import * as search from '../lib/search.js'
+import * as thresholdResults from '../lib/threshold-results.js'
 
 const OVERALL = { p95: 1000, p99: 2000 }
 const SIGN_IN = { p95: 1000, p99: 2000 }
@@ -45,8 +45,8 @@ function durations (target) {
  */
 function searchByTermKind () {
   const searches = [
-    ['hub_search', TERM_KINDS],
-    ['guide_search', TERM_KINDS.filter((kind) => kind !== 'noResult')]
+    ['hub_search', search.TERM_KINDS],
+    ['guide_search', search.TERM_KINDS.filter((kind) => kind !== 'noResult')]
   ]
 
   return Object.fromEntries(searches.flatMap(([name, kinds]) =>
@@ -66,10 +66,12 @@ function searchByTermKind () {
  * @returns {object} Thresholds keyed by metric and guide size.
  */
 function guideSizeCoverage () {
-  return Object.fromEntries(GUIDE_SIZES.flatMap((size) => [
+  const { trend } = thresholdResults.REPORT_ONLY
+
+  return Object.fromEntries(guideSizes.GUIDE_SIZES.flatMap((size) => [
     [`http_reqs{type:guide,guide_size:${size}}`, ['count>0']],
-    [`http_req_duration{type:guide,guide_size:${size}}`, [REPORT_ONLY.trend]],
-    [`guide_full_load{guide_size:${size}}`, [REPORT_ONLY.trend]]
+    [`http_req_duration{type:guide,guide_size:${size}}`, [trend]],
+    [`guide_full_load{guide_size:${size}}`, [trend]]
   ]))
 }
 
@@ -83,7 +85,7 @@ function guideSizeCoverage () {
 function loadFigures (scenarios) {
   return Object.fromEntries(scenarios.flatMap((scenario) =>
     ['iterations', 'dropped_iterations'].map((metric) =>
-      [scoped(metric, { scenario }), [REPORT_ONLY.counter]]
+      [scoped(metric, { scenario }), [thresholdResults.REPORT_ONLY.counter]]
     )
   ))
 }
@@ -122,16 +124,19 @@ function aborting (expressions) {
  *   threshold fails: for soak runs.
  * @returns {object} k6 thresholds.
  */
-function thresholds ({ abortOnFail = false } = {}) {
+function forReaders ({ abortOnFail = false } = {}) {
   const critical = abortOnFail ? aborting : (expressions) => expressions
 
-  const perName = (names, target, errorRate, wrap = (e) => e) =>
-    Object.fromEntries(names.flatMap((name) => [
+  function perName (names, target, errorRate, wrap = (e) => e) {
+    return Object.fromEntries(names.flatMap((name) => [
       ...(target
         ? [[`http_req_duration{name:${name}}`, wrap(durations(target))]]
         : []),
       [`http_req_failed{name:${name}}`, [`rate<${errorRate}`]]
     ]))
+  }
+
+  const { LOAD_TAGS, SETUP_TAGS } = requests
 
   return {
     [scoped('http_req_duration', LOAD_TAGS)]: durations(OVERALL),
@@ -161,18 +166,12 @@ function thresholds ({ abortOnFail = false } = {}) {
  *
  * @returns {object} k6 thresholds.
  */
-function uploadThresholds () {
+function forUpload () {
   return {
-    [scoped('http_req_failed', LOAD_TAGS)]: [`rate<${ERROR_RATE}`],
-    [scoped('checks', LOAD_TAGS)]: ['rate==1.0'],
+    [scoped('http_req_failed', requests.LOAD_TAGS)]: [`rate<${ERROR_RATE}`],
+    [scoped('checks', requests.LOAD_TAGS)]: ['rate==1.0'],
     upload_completed: ['rate==1.0']
   }
 }
 
-export {
-  loadFigures,
-  scoped,
-  thresholds,
-  UPLOAD_SCENARIO,
-  uploadThresholds
-}
+export { forReaders, forUpload, loadFigures, scoped, UPLOAD_SCENARIO }

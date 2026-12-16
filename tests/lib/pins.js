@@ -7,9 +7,9 @@
  */
 import { check } from 'k6'
 
-import { pinForms } from './pages.js'
-import { htmlOf, pathOf, SETUP_TAGS, tagged } from './requests.js'
-import { getPage, postPage } from './session.js'
+import * as pages from './pages.js'
+import * as requests from './requests.js'
+import * as session from './session.js'
 
 /**
  * The guides pinned now, from the forms on /hub/pinned.
@@ -18,13 +18,16 @@ import { getPage, postPage } from './session.js'
  * @throws {Error} If /hub/pinned doesn't load.
  */
 function currentPins () {
-  const res = getPage('/hub/pinned', tagged('setup_hub_pinned', 'setup'))
+  const res = session.getPage(
+    '/hub/pinned',
+    requests.tagged('setup_hub_pinned', 'setup')
+  )
 
   if (res.status !== 200) {
     throw new Error(`/hub/pinned returned ${res.status}`)
   }
 
-  return pinForms(htmlOf(res))
+  return pages.pinForms(requests.htmlOf(res))
 }
 
 /**
@@ -34,16 +37,16 @@ function currentPins () {
  * @returns {boolean} Whether the UI took it.
  */
 function postPinToggle (fields) {
-  const res = postPage(
+  const res = session.postPage(
     '/pin-toggle',
     { returnTo: '/hub/pinned', ...fields },
-    tagged('setup_pin_toggle', 'setup', { redirects: 0 })
+    requests.tagged('setup_pin_toggle', 'setup', { redirects: 0 })
   )
 
   return check(res, {
     'setup: pin toggle returns to the pinned page': (r) =>
-      r.status === 302 && pathOf(r.headers.Location) === '/hub/pinned'
-  }, SETUP_TAGS)
+      r.status === 302 && requests.pathOf(r.headers.Location) === '/hub/pinned'
+  }, requests.SETUP_TAGS)
 }
 
 /**

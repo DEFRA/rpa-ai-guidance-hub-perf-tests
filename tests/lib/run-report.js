@@ -4,8 +4,8 @@
  *
  * @module run-report
  */
-import { environment, PROFILE } from './config.js'
-import { escapeMarkup } from './report-tables.js'
+import * as config from './config.js'
+import * as reportTables from './report-tables.js'
 
 /** Where entrypoint.sh adds the dashboard's link, if k6 wrote a dashboard. */
 const DASHBOARD_POSITION = '<!-- Dashboard link -->'
@@ -94,8 +94,8 @@ function plannedIterations ({ stages, startRate, timeUnit, vus, iterations }) {
  */
 function runDetailsTable (data, scenarios) {
   const details = [
-    ['Environment', environment()],
-    ['Profile', PROFILE],
+    ['Environment', config.environment()],
+    ['Profile', config.PROFILE],
     ['Run ID', __ENV.RUN_ID],
     ['Planned length', plannedLength(scenarios)],
     ['Actual length', formatLength(data.state.testRunDurationMs / 1000)],
@@ -105,7 +105,7 @@ function runDetailsTable (data, scenarios) {
   const rows = details.map(([name, value]) => `
         <tr>
           <th scope="row">${name}</th>
-          <td>${escapeMarkup(String(value))}</td>
+          <td>${reportTables.escapeMarkup(String(value))}</td>
         </tr>`)
 
   return `
@@ -126,12 +126,15 @@ function runDetailsTable (data, scenarios) {
  * @returns {string} HTML.
  */
 function loadTable (data, scenarios) {
-  const count = (metric, name) =>
-    data.metrics[`${metric}{scenario:${name}}`]?.values.count ?? 0
+  function count (metric, name) {
+    return data.metrics[`${metric}{scenario:${name}}`]?.values.count ?? 0
+  }
 
   const rows = Object.entries(scenarios).map(([name, scenario]) => `
         <tr>
-          <th scope="row">${JOURNEY_LABELS[name] || escapeMarkup(name)}</th>
+          <th scope="row">${reportTables.escapeMarkup(
+            JOURNEY_LABELS[name] || name
+          )}</th>
           <td>${plannedIterations(scenario)}</td>
           <td>${count('iterations', name)}</td>
           <td>${count('dropped_iterations', name)}</td>

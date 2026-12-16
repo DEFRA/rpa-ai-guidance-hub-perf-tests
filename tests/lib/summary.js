@@ -8,20 +8,10 @@
 import { htmlReport } from '../../vendor/k6-reporter-3.0.4.js'
 import { textSummary } from '../../vendor/k6-summary-0.0.2.js'
 
-import { RESULTS_DIR } from './config.js'
-import {
-  countOf,
-  escapeMarkup,
-  guideSizeTables,
-  TABLE_STYLES,
-  testedTable
-} from './report-tables.js'
-import { loadTable, runDetailsTable } from './run-report.js'
-import {
-  FAIL,
-  NOT_TESTED,
-  thresholdResults
-} from './threshold-results.js'
+import * as config from './config.js'
+import * as reportTables from './report-tables.js'
+import * as runReport from './run-report.js'
+import * as thresholdResults from './threshold-results.js'
 
 /** Where k6-reporter's page ends its headline figures and starts its tabs. */
 const TABLE_POSITION = '<!-- Tabs Section -->'
@@ -30,17 +20,18 @@ const TABLE_POSITION = '<!-- Tabs Section -->'
  * k6-reporter's page with our tables added.
  *
  * @param {object} data - k6's end-of-test data.
- * @param {ReturnType<typeof thresholdResults>} results - The results.
+ * @param {ReturnType<typeof thresholdResults.fromSummary>} results - The
+ *   results.
  * @param {object} scenarios - The profile's k6 scenarios.
  * @returns {string} HTML.
  */
 function reportPage (data, results, scenarios) {
   const added = [
-    `<style>${TABLE_STYLES}</style>`,
-    runDetailsTable(data, scenarios),
-    loadTable(data, scenarios),
-    testedTable(results),
-    guideSizeTables(data)
+    `<style>${reportTables.TABLE_STYLES}</style>`,
+    runReport.runDetailsTable(data, scenarios),
+    runReport.loadTable(data, scenarios),
+    reportTables.testedTable(results),
+    reportTables.guideSizeTables(data)
   ].join('')
 
   return htmlReport(data).replace(
@@ -50,32 +41,42 @@ function reportPage (data, results, scenarios) {
 }
 
 /**
+ * What a JUnit test case holds: its failure, or that it was skipped.
+ *
+ * @param {{ actual: string, result: string }} thresholdResult - A result.
+ * @returns {string} XML, empty for a pass.
+ */
+function junitOutcome ({ actual, result }) {
+  if (result === thresholdResults.FAIL) {
+    const message = reportTables.escapeMarkup(`actual: ${actual}`)
+    return `<failure message="${message}" />`
+  }
+
+  return result === thresholdResults.NOT_TESTED ? '<skipped />' : ''
+}
+
+/**
  * JUnit with one test case per threshold, named as in the table. The class
  * name is the k6 metric, to find it in summary.json.
  *
- * @param {ReturnType<typeof thresholdResults>} results - The results.
+ * @param {ReturnType<typeof thresholdResults.fromSummary>} results - The
+ *   results.
  * @returns {string} XML.
  */
 function junitReport (results) {
-  const outcome = ({ actual, result }) => {
-    if (result === FAIL) {
-      return `<failure message="${escapeMarkup(`actual: ${actual}`)}" />`
-    }
-
-    return result === NOT_TESTED ? '<skipped />' : ''
-  }
-
   const cases = results.map((each) => {
-    const name = escapeMarkup(`${each.test}, target ${each.target}`)
-    const metric = escapeMarkup(each.key)
+    const name = reportTables.escapeMarkup(
+      `${each.test}, target ${each.target}`
+    )
+    const metric = reportTables.escapeMarkup(each.key)
 
     return `<testcase classname="${metric}" name="${name}">` +
-      `${outcome(each)}</testcase>`
+      `${junitOutcome(each)}</testcase>`
   })
 
   const totals = `tests="${results.length}" ` +
-    `failures="${countOf(results, FAIL)}" ` +
-    `skipped="${countOf(results, NOT_TESTED)}"`
+    `failures="${reportTables.countOf(results, thresholdResults.FAIL)}" ` +
+    `skipped="${reportTables.countOf(results, thresholdResults.NOT_TESTED)}"`
 
   return [
     '<?xml version="1.0"?>',
@@ -97,9 +98,9 @@ function junitReport (results) {
  * @param {string} [outDir] - Directory to write to.
  * @returns {(data: object) => Record<string, string>} The handleSummary.
  */
-function buildHandleSummary (scenarios, outDir = RESULTS_DIR) {
+function buildHandleSummary (scenarios, outDir = config.RESULTS_DIR) {
   return function handleSummary (data) {
-    const results = thresholdResults(data)
+    const results = thresholdResults.fromSummary(data)
 
     return {
       stdout: textSummary(data, { indent: ' ', enableColors: true }),

@@ -18,16 +18,9 @@
 import { check } from 'k6'
 import http from 'k6/http'
 
-import { baseUrl, DEBUG, PERF_TEST_SIGN_IN_SECRET } from './config.js'
-import { signInAgain } from './metrics.js'
-import {
-  htmlOf,
-  pathOf,
-  SETUP_TAGS,
-  tagged,
-  textOf,
-  uiUrl
-} from './requests.js'
+import * as config from './config.js'
+import * as metrics from './metrics.js'
+import * as requests from './requests.js'
 import { fetchStaticAssets } from './static-assets.js'
 
 const HUB_HEADING = 'RPA Guidance hub'
@@ -48,8 +41,8 @@ const SETUP_NAMES = {
   hubType: SETUP_TYPE
 }
 
-const SIGN_IN_HEADERS = PERF_TEST_SIGN_IN_SECRET
-  ? { 'x-perf-test-sign-in-secret': PERF_TEST_SIGN_IN_SECRET }
+const SIGN_IN_HEADERS = config.PERF_TEST_SIGN_IN_SECRET
+  ? { 'x-perf-test-sign-in-secret': config.PERF_TEST_SIGN_IN_SECRET }
   : {}
 
 let signedIn = false
@@ -66,10 +59,10 @@ let signedIn = false
  */
 function signIn ({ setup = false } = {}) {
   const names = setup ? SETUP_NAMES : READER_NAMES
-  const checkTags = setup ? SETUP_TAGS : undefined
+  const checkTags = setup ? requests.SETUP_TAGS : undefined
   const login = http.get(
-    uiUrl('/login'),
-    tagged(names.signIn, 'sign-in', {
+    requests.uiUrl('/login'),
+    requests.tagged(names.signIn, 'sign-in', {
       redirects: 0,
       headers: SIGN_IN_HEADERS
     })
@@ -77,7 +70,7 @@ function signIn ({ setup = false } = {}) {
 
   const redirected = check(login, {
     'sign-in redirects to the hub': (r) =>
-      r.status === 302 && pathOf(r.headers.Location) === '/hub',
+      r.status === 302 && requests.pathOf(r.headers.Location) === '/hub',
     'sign-in sets the session cookie': (r) =>
       Boolean(r.cookies[SESSION_COOKIE]?.length)
   }, checkTags)
@@ -88,17 +81,17 @@ function signIn ({ setup = false } = {}) {
   }
 
   const hub = http.get(
-    uiUrl('/hub'),
-    tagged(names.hub, names.hubType, { redirects: 0 })
+    requests.uiUrl('/hub'),
+    requests.tagged(names.hub, names.hubType, { redirects: 0 })
   )
-  const doc = htmlOf(hub)
+  const doc = requests.htmlOf(hub)
 
   signedIn = check(hub, {
     'hub shows the hub heading after sign-in': (r) =>
-      r.status === 200 && textOf(doc, 'h1') === HUB_HEADING
+      r.status === 200 && requests.textOf(doc, 'h1') === HUB_HEADING
   }, checkTags)
 
-  if (DEBUG && !signedIn) {
+  if (config.DEBUG && !signedIn) {
     console.log(`Sign-in failed: /hub returned ${hub.status}`)
   }
 
@@ -137,7 +130,7 @@ function ensureSignedIn () {
  * caseworker starting their day in a fresh browser does.
  */
 function clearSession () {
-  http.cookieJar().clear(baseUrl('ui'))
+  http.cookieJar().clear(config.baseUrl('ui'))
   signedIn = false
 }
 
@@ -148,7 +141,8 @@ function clearSession () {
  * @returns {boolean} True for a redirect to `/`.
  */
 function sentToSignIn (res) {
-  return res.status === 302 && pathOf(res.headers.Location) === SIGN_IN_PAGE
+  return res.status === 302 &&
+    requests.pathOf(res.headers.Location) === SIGN_IN_PAGE
 }
 
 /**
@@ -162,7 +156,7 @@ function sentToSignIn (res) {
  * @returns {import('k6/http').RefinedResponse} The response.
  */
 function getPage (path, params) {
-  const url = uiUrl(path)
+  const url = requests.uiUrl(path)
   const res = http.get(url, { ...params, redirects: 0 })
 
   if (!sentToSignIn(res)) {
@@ -171,7 +165,7 @@ function getPage (path, params) {
 
   const setup = params.tags?.type === SETUP_TYPE
 
-  signInAgain.add(1, setup ? SETUP_TAGS : undefined)
+  metrics.signInAgain.add(1, setup ? requests.SETUP_TAGS : undefined)
 
   if (!signIn({ setup }).ok) {
     return res
@@ -191,7 +185,7 @@ function getPage (path, params) {
  * @returns {import('k6/http').RefinedResponse} The response.
  */
 function postPage (path, fields, params) {
-  const url = uiUrl(path)
+  const url = requests.uiUrl(path)
   const [token = ''] = http.cookieJar().cookiesForURL(url)[CSRF_COOKIE] || []
 
   return http.post(url, { ...fields, [CSRF_COOKIE]: token }, params)

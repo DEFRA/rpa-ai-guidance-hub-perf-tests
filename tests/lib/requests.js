@@ -7,8 +7,8 @@
 import { sleep } from 'k6'
 import { parseHTML } from 'k6/html'
 
-import { baseUrl, httpParams } from './config.js'
-import { THINK_TIME_MAX_S, THINK_TIME_MIN_S } from './settings.js'
+import * as config from './config.js'
+import * as settings from './settings.js'
 
 /** Keeps setup's work, which has no scenario tags, out of the thresholds. */
 const LOAD_TAGS = { phase: 'load' }
@@ -25,7 +25,7 @@ const SETUP_TAGS = { phase: 'setup' }
  */
 function tagged (name, type, extra = {}) {
   return {
-    ...httpParams,
+    ...config.httpParams,
     ...extra,
     tags: { name, type, ...(extra.tags || {}) }
   }
@@ -42,7 +42,7 @@ function uiUrl (path) {
     return path
   }
 
-  return `${baseUrl('ui')}${path}`
+  return `${config.baseUrl('ui')}${path}`
 }
 
 /**
@@ -135,7 +135,7 @@ function randomItem (items) {
  * iteration: arrival-rate executors set the pacing.
  */
 function thinkTime () {
-  sleep(randomBetween(THINK_TIME_MIN_S, THINK_TIME_MAX_S))
+  sleep(randomBetween(settings.THINK_TIME_MIN_S, settings.THINK_TIME_MAX_S))
 }
 
 export {

@@ -7,10 +7,10 @@
 import { check } from 'k6'
 import http from 'k6/http'
 
-import { guideFullLoad } from './metrics.js'
-import { guidePage } from './pages.js'
-import { htmlOf, tagged, uiUrl } from './requests.js'
-import { getPage } from './session.js'
+import * as metrics from './metrics.js'
+import * as pages from './pages.js'
+import * as requests from './requests.js'
+import * as session from './session.js'
 import { fetchStaticAssets } from './static-assets.js'
 
 /**
@@ -60,9 +60,9 @@ function fetchImages (images) {
 
   const responses = http.batch(images.map((path) => [
     'GET',
-    uiUrl(path),
+    requests.uiUrl(path),
     null,
-    tagged('guide_image', 'image', { responseType: 'none' })
+    requests.tagged('guide_image', 'image', { responseType: 'none' })
   ]))
 
   responses.forEach((res) => check(res, {
@@ -92,12 +92,12 @@ function openGuide (guide, { q, section } = {}) {
   }
   const started = Date.now()
 
-  const res = getPage(
+  const res = session.getPage(
     guidePath(guide.id, { q, section }),
-    tagged(name, 'guide', { responseType: 'text', tags: openedAt })
+    requests.tagged(name, 'guide', { responseType: 'text', tags: openedAt })
   )
-  const doc = htmlOf(res)
-  const page = guidePage(doc, guide.id)
+  const doc = requests.htmlOf(res)
+  const page = pages.guidePage(doc, guide.id)
 
   const shown = check(res, {
     'guide page returns 200': (r) => r.status === 200,
@@ -117,7 +117,7 @@ function openGuide (guide, { q, section } = {}) {
 
   fetchImages(page.images)
 
-  guideFullLoad.add(Date.now() - started, openedAt)
+  metrics.guideFullLoad.add(Date.now() - started, openedAt)
 
   fetchStaticAssets(doc)
 

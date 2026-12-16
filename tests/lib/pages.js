@@ -5,7 +5,7 @@
  *
  * @module pages
  */
-import { normaliseText, textOf } from './requests.js'
+import * as requests from './requests.js'
 
 const GUIDE_HREF = /^\/guides\/([^/?#]+)(?:[?#]|$)/
 
@@ -42,7 +42,7 @@ function listedGuides (doc) {
     .toArray()
     .map((link) => ({
       id: guideIdOf(link.attr('href')),
-      title: normaliseText(link.text())
+      title: requests.normaliseText(link.text())
     }))
     .filter((guide) => guide.id)
 }
@@ -55,7 +55,7 @@ function listedGuides (doc) {
  * @returns {number | null} The count, or null if there is no such heading.
  */
 function headingCount (doc, scope = GUIDE_LIST) {
-  const match = /^(\d+) /.exec(textOf(doc, `${scope} h2`))
+  const match = /^(\d+) /.exec(requests.textOf(doc, `${scope} h2`))
 
   return match ? Number(match[1]) : null
 }
@@ -106,7 +106,7 @@ function searchResults (doc) {
     .map((link) => ({
       href: link.attr('href'),
       guideId: guideIdOf(link.attr('href')),
-      text: normaliseText(link.text())
+      text: requests.normaliseText(link.text())
     }))
     .filter((link) => link.guideId)
 
@@ -114,7 +114,9 @@ function searchResults (doc) {
     isResults: true,
     count: headingCount(doc, SEARCH_RESULTS),
     links,
-    noResultsHeading: textOf(doc, `${SEARCH_RESULTS} h3.govuk-heading-m`)
+    noResultsHeading: requests.textOf(
+      doc, `${SEARCH_RESULTS} h3.govuk-heading-m`
+    )
   }
 }
 
@@ -137,7 +139,7 @@ function guidePage (doc, guideId) {
     .toArray()
     .map((link) => ({
       section: link.attr('data-guide-contents-section'),
-      title: normaliseText(link.text())
+      title: requests.normaliseText(link.text())
     }))
     .filter((entry) => entry.section && entry.title)
 
@@ -149,7 +151,7 @@ function guidePage (doc, guideId) {
     .filter((src) => src && src.startsWith(assetPrefix))
 
   return {
-    title: textOf(doc, 'h1.app-guide-title'),
+    title: requests.textOf(doc, 'h1.app-guide-title'),
     sections,
     images: [...new Set(images)]
   }

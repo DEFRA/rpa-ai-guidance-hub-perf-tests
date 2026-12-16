@@ -13,20 +13,10 @@
 import { check } from 'k6'
 import { SharedArray } from 'k6/data'
 
-import { searchResults } from './pages.js'
-import {
-  htmlOf,
-  normaliseText,
-  randomItem,
-  SETUP_TAGS,
-  tagged
-} from './requests.js'
-import { getPage } from './session.js'
-import {
-  GENERIC_TERM_SHARE,
-  MIN_SEARCHABLE_SHARE,
-  NO_RESULT_TERM_SHARE
-} from './settings.js'
+import * as pages from './pages.js'
+import * as requests from './requests.js'
+import * as session from './session.js'
+import * as settings from './settings.js'
 
 const TERM_KINDS = ['title', 'heading', 'word', 'generic', 'noResult']
 
@@ -61,7 +51,7 @@ const SECTION_NUMBER = /^(?:\d+(?:\.\d+)*\.?\s+)+/
  */
 function termsFromGuides (guides) {
   const terms = new Map()
-  const add = (term, kind, id, extra = {}) => {
+  function add (term, kind, id, extra = {}) {
     const key = term.toLowerCase()
 
     if (!terms.has(key)) {
@@ -78,7 +68,7 @@ function termsFromGuides (guides) {
   guides.forEach((guide) => {
     const headings = guide.sections
       .map((section) => section.title.replace(SECTION_NUMBER, ''))
-      .map(normaliseText)
+      .map(requests.normaliseText)
       .filter(Boolean)
 
     add(guide.title, 'title', guide.id, { guideId: guide.id })
@@ -106,12 +96,13 @@ function termsFromGuides (guides) {
  * @returns {{ term: string, kind: string }} The term.
  */
 function pickTerm (discovered, guideId, kind) {
-  const pickFrom = (entries) => {
+  function pickFrom (entries) {
     const own = entries.filter((entry) => entry.guideIds.includes(guideId))
-    return randomItem(own.length > 0 ? own : entries)
+    return requests.randomItem(own.length > 0 ? own : entries)
   }
 
   const roll = Math.random()
+  const { GENERIC_TERM_SHARE, NO_RESULT_TERM_SHARE } = settings
   const wanted = kind || (roll < NO_RESULT_TERM_SHARE
     ? 'noResult'
     : roll < NO_RESULT_TERM_SHARE + GENERIC_TERM_SHARE ? 'generic' : null)
@@ -131,7 +122,7 @@ function pickTerm (discovered, guideId, kind) {
     }
   }
 
-  return randomItem(committed)
+  return requests.randomItem(committed)
 }
 
 /**
@@ -139,7 +130,7 @@ function pickTerm (discovered, guideId, kind) {
  * find: its own guide for a title, at least one guide otherwise. A
  * no-result term must find nothing; a generic one may find anything.
  *
- * @param {ReturnType<typeof searchResults>} found - What the page showed.
+ * @param {ReturnType<typeof pages.searchResults>} found - What the page showed.
  * @param {{ term: string, kind: string, guideId?: string }} entry - The
  *   term searched for.
  */
@@ -169,14 +160,14 @@ function checkFound (found, entry) {
  * search fails.
  *
  * @param {{ term: string, kind: string }} entry - The term and its kind.
- * @returns {ReturnType<typeof searchResults>} What the page showed.
+ * @returns {ReturnType<typeof pages.searchResults>} What the page showed.
  */
 function searchGuides (entry) {
-  const res = getPage(
+  const res = session.getPage(
     `/hub?q=${encodeURIComponent(entry.term)}`,
-    tagged('hub_search', 'search', { tags: { term_kind: entry.kind } })
+    requests.tagged('hub_search', 'search', { tags: { term_kind: entry.kind } })
   )
-  const found = searchResults(htmlOf(res))
+  const found = pages.searchResults(requests.htmlOf(res))
 
   check(res, {
     'search returns 200': (r) => r.status === 200,
@@ -195,15 +186,17 @@ function searchGuides (entry) {
  *
  * @param {{ term: string, kind: string }} entry - The term and its kind.
  * @param {string} guideId - The guide to search in.
- * @returns {ReturnType<typeof searchResults>} What the page showed.
+ * @returns {ReturnType<typeof pages.searchResults>} What the page showed.
  */
 function searchGuide (entry, guideId) {
   const q = encodeURIComponent(entry.term)
-  const res = getPage(
+  const res = session.getPage(
     `/hub?q=${q}&guide=${encodeURIComponent(guideId)}`,
-    tagged('guide_search', 'search', { tags: { term_kind: entry.kind } })
+    requests.tagged('guide_search', 'search', {
+      tags: { term_kind: entry.kind }
+    })
   )
-  const found = searchResults(htmlOf(res))
+  const found = pages.searchResults(requests.htmlOf(res))
 
   check(res, {
     'search in a guide returns 200': (r) => r.status === 200,
@@ -230,12 +223,12 @@ function searchGuide (entry, guideId) {
  */
 function searchableGuides (guides) {
   const searchable = guides.filter((guide) => {
-    const res = getPage(
+    const res = session.getPage(
       `/hub?q=${encodeURIComponent(guide.title)}`,
-      tagged('setup_search', 'setup')
+      requests.tagged('setup_search', 'setup')
     )
 
-    return searchResults(htmlOf(res)).links
+    return pages.searchResults(requests.htmlOf(res)).links
       .some((link) => link.guideId === guide.id)
   })
 
@@ -251,14 +244,14 @@ function searchableGuides (guides) {
   const covered = check(searchable, {
     'setup: search finds enough guides by title': (found) =>
       found.length > 0 &&
-      found.length >= Math.ceil(guides.length * MIN_SEARCHABLE_SHARE)
-  }, SETUP_TAGS)
+      found.length >= Math.ceil(guides.length * settings.MIN_SEARCHABLE_SHARE)
+  }, requests.SETUP_TAGS)
 
   if (!covered) {
     throw new Error(
       `Search finds ${searchable.length} of ${guides.length} guides by ` +
-      `title; MIN_SEARCHABLE_SHARE is ${MIN_SEARCHABLE_SHARE}. Is the ` +
-      'search index built?'
+      `title; MIN_SEARCHABLE_SHARE is ${settings.MIN_SEARCHABLE_SHARE}. ` +
+      'Is the search index built?'
     )
   }
 

@@ -215,7 +215,7 @@ function thresholdResult (key, metric, expression, ok) {
  * @param {object} data - k6's end-of-test data.
  * @returns {ReturnType<typeof thresholdResult>[]} The results.
  */
-function thresholdResults (data) {
+function fromSummary (data) {
   const results = Object.entries(data.metrics).flatMap(([key, metric]) =>
     Object.entries(metric.thresholds || {})
       .filter(([expression]) =>
@@ -225,8 +225,13 @@ function thresholdResults (data) {
       )
   )
 
-  const order = ({ result }) => RESULT_ORDER.indexOf(result)
-  const compare = (a, b) => a < b ? -1 : Number(a > b)
+  function order ({ result }) {
+    return RESULT_ORDER.indexOf(result)
+  }
+
+  function compare (a, b) {
+    return a < b ? -1 : Number(a > b)
+  }
 
   return results.sort((a, b) =>
     order(a) - order(b) ||
@@ -238,9 +243,9 @@ function thresholdResults (data) {
 export {
   FAIL,
   formatValue,
+  fromSummary,
   hasSamples,
   NOT_TESTED,
   PASS,
-  REPORT_ONLY,
-  thresholdResults
+  REPORT_ONLY
 }

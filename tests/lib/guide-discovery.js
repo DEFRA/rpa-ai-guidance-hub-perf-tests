@@ -8,12 +8,12 @@
 import { check } from 'k6'
 import http from 'k6/http'
 
-import { TEST_GUIDE_TITLE_PREFIX } from './config.js'
-import { withSizes } from './guide-sizes.js'
-import { guidePage, headingCount, listedGuides } from './pages.js'
-import { htmlOf, SETUP_TAGS, tagged, uiUrl } from './requests.js'
-import { getPage, signIn } from './session.js'
-import { MIN_GUIDES } from './settings.js'
+import * as config from './config.js'
+import * as guideSizes from './guide-sizes.js'
+import * as pages from './pages.js'
+import * as requests from './requests.js'
+import * as session from './session.js'
+import * as settings from './settings.js'
 
 /**
  * The hub's full guide list. If the hub opens filtered, clears the filters
@@ -27,11 +27,13 @@ import { MIN_GUIDES } from './settings.js'
 function everyListedGuide (hubDoc) {
   const clearHref = hubDoc.find('a.app-hub-filters__clear').attr('href')
   const doc = clearHref
-    ? htmlOf(getPage(clearHref, tagged('setup_hub', 'setup')))
+    ? requests.htmlOf(
+      session.getPage(clearHref, requests.tagged('setup_hub', 'setup'))
+    )
     : hubDoc
 
-  const guides = listedGuides(doc)
-  const count = headingCount(doc)
+  const guides = pages.listedGuides(doc)
+  const count = pages.headingCount(doc)
 
   if (count !== guides.length) {
     throw new Error(
@@ -57,9 +59,9 @@ function imageBytes (images) {
 
   const sizes = http.batch(images.map((path) => [
     'HEAD',
-    uiUrl(path),
+    requests.uiUrl(path),
     null,
-    tagged('setup_guide_image', 'setup', { redirects: 0 })
+    requests.tagged('setup_guide_image', 'setup', { redirects: 0 })
   ])).map((res) =>
     res.status === 200 ? Number(res.headers['Content-Length']) || 0 : 0
   )
@@ -83,14 +85,14 @@ function imageBytes (images) {
  *   pageBytes: number, imageCount: number, imageBytes: number }} The guide.
  */
 function readGuide (guide) {
-  const res = getPage(`/guides/${encodeURIComponent(guide.id)}`,
-    tagged('setup_guide_page', 'setup'))
-  const page = guidePage(htmlOf(res), guide.id)
+  const res = session.getPage(`/guides/${encodeURIComponent(guide.id)}`,
+    requests.tagged('setup_guide_page', 'setup'))
+  const page = pages.guidePage(requests.htmlOf(res), guide.id)
 
   check(page, {
     'setup: guide page shows the title its hub link had': (p) =>
       p.title === guide.title
-  }, SETUP_TAGS)
+  }, requests.SETUP_TAGS)
 
   return {
     id: guide.id,
@@ -111,24 +113,24 @@ function readGuide (guide) {
  * @throws {Error} If sign-in fails or fewer than MIN_GUIDES are found.
  */
 function discoverGuides () {
-  const session = signIn({ setup: true })
+  const signedIn = session.signIn({ setup: true })
 
-  if (!session.ok) {
+  if (!signedIn.ok) {
     throw new Error('setup could not sign in with the mock; is ' +
       'AUTH_PROVIDER=local on the UI?')
   }
 
-  const guides = everyListedGuide(session.doc)
-    .filter((guide) => !guide.title.startsWith(TEST_GUIDE_TITLE_PREFIX))
+  const guides = everyListedGuide(signedIn.doc)
+    .filter((guide) => !guide.title.startsWith(config.TEST_GUIDE_TITLE_PREFIX))
 
-  if (guides.length < MIN_GUIDES) {
+  if (guides.length < settings.MIN_GUIDES) {
     throw new Error(
       `Found ${guides.length} guides on /hub (not counting test guides); ` +
-      `MIN_GUIDES is ${MIN_GUIDES}`
+      `MIN_GUIDES is ${settings.MIN_GUIDES}`
     )
   }
 
-  return withSizes(guides.map(readGuide))
+  return guideSizes.withSizes(guides.map(readGuide))
 }
 
 export { discoverGuides }
