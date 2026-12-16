@@ -76,7 +76,8 @@ function fetchImages (images) {
  * Static files are fetched afterwards, once per virtual user, outside the
  * guide_full_load timing.
  *
- * @param {{ id: string, title: string }} guide - The guide to open.
+ * @param {{ id: string, title: string, size: string }} guide - The guide to
+ *   open.
  * @param {object} [options] - Optional search words and section.
  * @param {string} [options.q] - Words searched for, as a search result link
  *   carries them.
@@ -85,7 +86,10 @@ function fetchImages (images) {
  */
 function openGuide (guide, { q, section } = {}) {
   const name = q ? 'guide_page_with_search' : 'guide_page'
-  const openedAt = { guide_open: openKind(q, section) }
+  const openedAt = {
+    guide_open: openKind(q, section),
+    guide_size: guide.size
+  }
   const started = Date.now()
 
   const res = getPage(

@@ -7,11 +7,12 @@
  * @module single-guide
  */
 import { check, group } from 'k6'
+import exec from 'k6/execution'
 
 import { openGuide } from '../lib/guide.js'
+import { guidesForTurn } from '../lib/guide-sizes.js'
 import {
   htmlOf,
-  randomItem,
   tagged,
   textOf,
   thinkTime
@@ -48,7 +49,9 @@ function singleGuide (data) {
 
   thinkTime()
 
-  group('Open a guide', () => openGuide(randomItem(data.guides)))
+  const [guide] = guidesForTurn(data.guides, exec.scenario.iterationInTest)
+
+  group('Open a guide', () => openGuide(guide))
 }
 
 export { singleGuide }

@@ -6,10 +6,12 @@
  * @module guide-discovery
  */
 import { check } from 'k6'
+import http from 'k6/http'
 
 import { TEST_GUIDE_TITLE_PREFIX } from './config.js'
+import { withSizes } from './guide-sizes.js'
 import { guidePage, headingCount, listedGuides } from './pages.js'
-import { htmlOf, SETUP_TAGS, tagged } from './requests.js'
+import { htmlOf, SETUP_TAGS, tagged, uiUrl } from './requests.js'
 import { getPage, signIn } from './session.js'
 import { MIN_GUIDES } from './settings.js'
 
@@ -42,12 +44,43 @@ function everyListedGuide (hubDoc) {
 }
 
 /**
- * Opens a guide once to read its sections and images.
+ * The size of a guide's images, from their headers, so setup() doesn't
+ * download them. An image that gives no size counts as nothing and is logged.
+ *
+ * @param {string[]} images - Image paths from the guide page.
+ * @returns {number} Bytes.
+ */
+function imageBytes (images) {
+  if (images.length === 0) {
+    return 0
+  }
+
+  const sizes = http.batch(images.map((path) => [
+    'HEAD',
+    uiUrl(path),
+    null,
+    tagged('setup_guide_image', 'setup', { redirects: 0 })
+  ])).map((res) =>
+    res.status === 200 ? Number(res.headers['Content-Length']) || 0 : 0
+  )
+
+  const unknown = sizes.filter((size) => size === 0).length
+
+  if (unknown > 0) {
+    console.warn(`setup: ${unknown} of a guide's ${images.length} images ` +
+      'gave no size, so its size is understated')
+  }
+
+  return sizes.reduce((sum, size) => sum + size, 0)
+}
+
+/**
+ * Opens a guide once to read its sections and measure its page and images.
  *
  * @param {{ id: string, title: string }} guide - A guide from the hub.
  * @returns {{ id: string, title: string,
  *   sections: { section: string, title: string }[],
- *   imageCount: number }} The guide.
+ *   pageBytes: number, imageCount: number, imageBytes: number }} The guide.
  */
 function readGuide (guide) {
   const res = getPage(`/guides/${encodeURIComponent(guide.id)}`,
@@ -63,7 +96,9 @@ function readGuide (guide) {
     id: guide.id,
     title: guide.title,
     sections: page.sections,
-    imageCount: page.images.length
+    pageBytes: (res.body || '').length,
+    imageCount: page.images.length,
+    imageBytes: imageBytes(page.images)
   }
 }
 
@@ -71,7 +106,8 @@ function readGuide (guide) {
  * Signs in, lists every guide on /hub and opens each once. Leaves out test
  * guides (titles starting PERF TEST).
  *
- * @returns {ReturnType<typeof readGuide>[]} The guides readers will use.
+ * @returns {(ReturnType<typeof readGuide> & { size: string })[]} The guides
+ *   readers will use, smallest first.
  * @throws {Error} If sign-in fails or fewer than MIN_GUIDES are found.
  */
 function discoverGuides () {
@@ -92,7 +128,7 @@ function discoverGuides () {
     )
   }
 
-  return guides.map(readGuide)
+  return withSizes(guides.map(readGuide))
 }
 
 export { discoverGuides }

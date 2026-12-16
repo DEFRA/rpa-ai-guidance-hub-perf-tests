@@ -50,18 +50,28 @@ const SECTION_NUMBER = /^(?:\d+(?:\.\d+)*\.?\s+)+/
  * Search terms from guides search can find: each title and heading as a
  * phrase, and the longer heading words on their own. Words that appear only
  * in a title are left out: search doesn't match them alone. A title keeps
- * its guide's id, so a search for it can check it finds that guide.
+ * its guide's id, so a search for it can check it finds that guide. Every
+ * term keeps the ids of all guides it came from, so a journey can search for
+ * a chosen guide.
  *
  * @param {{ id: string, title: string, sections: { title: string }[] }[]}
  *   guides - Searchable guides found by setup().
- * @returns {{ term: string, kind: string, guideId?: string }[]} Terms,
- *   without repeats.
+ * @returns {{ term: string, kind: string, guideId?: string,
+ *   guideIds: string[] }[]} Terms, without repeats.
  */
 function termsFromGuides (guides) {
   const terms = new Map()
-  const add = (term, kind, extra = {}) => {
-    if (!terms.has(term.toLowerCase())) {
-      terms.set(term.toLowerCase(), { term, kind, ...extra })
+  const add = (term, kind, id, extra = {}) => {
+    const key = term.toLowerCase()
+
+    if (!terms.has(key)) {
+      terms.set(key, { term, kind, guideIds: [], ...extra })
+    }
+
+    const { guideIds } = terms.get(key)
+
+    if (!guideIds.includes(id)) {
+      guideIds.push(id)
     }
   }
 
@@ -71,14 +81,14 @@ function termsFromGuides (guides) {
       .map(normaliseText)
       .filter(Boolean)
 
-    add(guide.title, 'title', { guideId: guide.id })
-    headings.forEach((heading) => add(heading, 'heading'))
+    add(guide.title, 'title', guide.id, { guideId: guide.id })
+    headings.forEach((heading) => add(heading, 'heading', guide.id))
 
     headings
       .flatMap((heading) => heading.toLowerCase().match(/\p{L}+/gu) || [])
       .filter((word) => word.length >= MIN_WORD_LENGTH &&
         !COMMON_WORDS.has(word))
-      .forEach((word) => add(word, 'word'))
+      .forEach((word) => add(word, 'word', guide.id))
   })
 
   return [...terms.values()]
@@ -86,24 +96,32 @@ function termsFromGuides (guides) {
 
 /**
  * Picks a search term: a no-result term, a generic one, or one from the
- * guides, in the shares the settings give, or of the kind asked for.
+ * guides, in the shares the settings give, or of the kind asked for. One from
+ * the guides is the given guide's own, if it has any.
  *
- * @param {{ term: string, kind: string }[]} discovered - Terms from setup().
+ * @param {{ term: string, kind: string, guideIds: string[] }[]} discovered -
+ *   Terms from setup().
+ * @param {string} guideId - The guide the search is meant to lead to.
  * @param {string} [kind] - One of TERM_KINDS, to pick that kind only.
  * @returns {{ term: string, kind: string }} The term.
  */
-function pickTerm (discovered, kind) {
+function pickTerm (discovered, guideId, kind) {
+  const pickFrom = (entries) => {
+    const own = entries.filter((entry) => entry.guideIds.includes(guideId))
+    return randomItem(own.length > 0 ? own : entries)
+  }
+
   const roll = Math.random()
   const wanted = kind || (roll < NO_RESULT_TERM_SHARE
     ? 'noResult'
     : roll < NO_RESULT_TERM_SHARE + GENERIC_TERM_SHARE ? 'generic' : null)
 
   if (!wanted) {
-    return randomItem(discovered)
+    return pickFrom(discovered)
   }
 
   if (!COMMITTED_KINDS.has(wanted)) {
-    return randomItem(discovered.filter((entry) => entry.kind === wanted))
+    return pickFrom(discovered.filter((entry) => entry.kind === wanted))
   }
 
   const committed = []

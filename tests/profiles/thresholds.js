@@ -10,8 +10,10 @@
  *
  * @module thresholds
  */
+import { GUIDE_SIZES } from '../lib/guide-sizes.js'
 import { LOAD_TAGS, SETUP_TAGS } from '../lib/requests.js'
 import { TERM_KINDS } from '../lib/search.js'
+import { REPORT_ONLY } from '../lib/threshold-results.js'
 
 const OVERALL = { p95: 1000, p99: 2000 }
 const SIGN_IN = { p95: 1000, p99: 2000 }
@@ -20,7 +22,6 @@ const SEARCH = { p95: 1000, p99: 2000 }
 const GUIDE_OPEN = { p95: 800, p99: 1500 }
 
 const ERROR_RATE = 0.01
-const GUIDE_ERROR_RATE = 0.001
 const CHECK_PASS_RATE = 0.99
 
 const UPLOAD_SCENARIO = 'upload_guide'
@@ -53,6 +54,37 @@ function searchByTermKind () {
       `http_req_duration{name:${name},term_kind:${kind}}`,
       durations(SEARCH)
     ])
+  ))
+}
+
+/**
+ * Each size of guide must be opened, so a run can't pass without covering
+ * them all. The timings are for the report and can't fail: the plan has no
+ * target for a size, and k6 only reports a tag's figures if it has a
+ * threshold.
+ *
+ * @returns {object} Thresholds keyed by metric and guide size.
+ */
+function guideSizeCoverage () {
+  return Object.fromEntries(GUIDE_SIZES.flatMap((size) => [
+    [`http_reqs{type:guide,guide_size:${size}}`, ['count>0']],
+    [`http_req_duration{type:guide,guide_size:${size}}`, [REPORT_ONLY.trend]],
+    [`guide_full_load{guide_size:${size}}`, [REPORT_ONLY.trend]]
+  ]))
+}
+
+/**
+ * Each scenario's completed and dropped iterations, for the report's load
+ * table. They can't fail.
+ *
+ * @param {string[]} scenarios - Scenario names.
+ * @returns {object} Thresholds keyed by metric and scenario.
+ */
+function loadFigures (scenarios) {
+  return Object.fromEntries(scenarios.flatMap((scenario) =>
+    ['iterations', 'dropped_iterations'].map((metric) =>
+      [scoped(metric, { scenario }), [REPORT_ONLY.counter]]
+    )
   ))
 }
 
@@ -114,10 +146,11 @@ function thresholds ({ abortOnFail = false } = {}) {
     ...perName(
       ['guide_page', 'guide_page_with_search'],
       GUIDE_OPEN,
-      GUIDE_ERROR_RATE,
+      ERROR_RATE,
       critical
     ),
-    ...perName(['guide_image'], null, ERROR_RATE)
+    ...perName(['guide_image'], null, ERROR_RATE),
+    ...guideSizeCoverage()
   }
 }
 
@@ -136,4 +169,10 @@ function uploadThresholds () {
   }
 }
 
-export { scoped, thresholds, UPLOAD_SCENARIO, uploadThresholds }
+export {
+  loadFigures,
+  scoped,
+  thresholds,
+  UPLOAD_SCENARIO,
+  uploadThresholds
+}

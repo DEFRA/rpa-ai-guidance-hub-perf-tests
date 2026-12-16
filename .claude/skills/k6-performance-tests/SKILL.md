@@ -137,6 +137,7 @@ On top of the style guide:
 
 - Every run writes these files to one results directory: `index.html`, `summary.json`, `junit.xml`, `run-info.json` and `logs/k6.log`, plus `dashboard.html` on longer runs. `index.html` must sit at the root, because that's the page the CDP Portal shows.
 - `handleSummary` is built by `buildHandleSummary()` in `tests/lib/summary.js` and exported from `main.js`. Don't write a separate `handleSummary` in a scenario.
+- The report's "What was tested" table lists every threshold in plain English. When you add a threshold on a new request name, tag value or metric, add its label to `tests/lib/threshold-results.js`. Keep targets out of group and check names.
 - Don't make k6's web dashboard export the `index.html`. It skips its report on short runs, which would leave smoke runs with no report.
 - A run passes only if every threshold passes. The exit code must reflect that, and `entrypoint.sh` passes k6's exit code through.
 - `run-info.json` records the run ID, environment, profile, k6 version and start time. The commit SHA isn't recorded yet.

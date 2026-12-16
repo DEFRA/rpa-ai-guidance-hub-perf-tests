@@ -7,6 +7,7 @@
  */
 import { PROFILE } from './tests/lib/config.js'
 import { discoverGuides } from './tests/lib/guide-discovery.js'
+import { mixtureOf } from './tests/lib/guide-sizes.js'
 import { pinGuides, unpinGuides } from './tests/lib/pins.js'
 import { searchableGuides, termsFromGuides } from './tests/lib/search.js'
 import { signIn } from './tests/lib/session.js'
@@ -32,7 +33,8 @@ if (isUploadRun) {
 
 /**
  * Finds the guides, checks search finds enough of them, builds search
- * terms from those it finds and pins the guides morning-arrival opens.
+ * terms from those it finds and pins the guides morning-arrival opens, a
+ * mixture of sizes.
  * Returns no session: each virtual user signs in for itself. The upload
  * profile uses none of this, so it skips it.
  *
@@ -47,13 +49,12 @@ function setup () {
   const guides = discoverGuides()
   const searchable = searchableGuides(guides)
 
-  const pinnedIds = guides
-    .slice(0, PINNED_GUIDES_ON_ARRIVAL)
+  const pinnedIds = mixtureOf(guides, PINNED_GUIDES_ON_ARRIVAL)
     .map((guide) => guide.id)
   const pinnedByRun = pinGuides(pinnedIds)
 
   return {
-    guides: guides.map(({ id, title, sections }) => ({ id, title, sections })),
+    guides,
     terms: termsFromGuides(searchable),
     pinnedIds,
     pinnedByRun
@@ -76,7 +77,7 @@ function teardown (data) {
   }
 }
 
-const handleSummary = buildHandleSummary()
+const handleSummary = buildHandleSummary(options.scenarios)
 
 export {
   handleSummary,

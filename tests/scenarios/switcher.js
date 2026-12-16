@@ -1,7 +1,9 @@
 /**
  * Switcher: the plan's worst-case caseworker, moving to a new guide every
  * few minutes through the day. One iteration is one guide switch: 1–2
- * searches, then opening a result. The virtual user signs in once and keeps
+ * searches, then opening a result. Each switch is after the next guide in
+ * turn: it searches for that guide's words and opens it from the results
+ * when they list it. The virtual user signs in once and keeps
  * its session. Pinned guides aren't reopened here; morning-arrival does
  * that.
  *
@@ -15,6 +17,7 @@ import { check, group } from 'k6'
 import exec from 'k6/execution'
 
 import { openGuide } from '../lib/guide.js'
+import { guidesForTurn } from '../lib/guide-sizes.js'
 import { headingCount, listedGuides } from '../lib/pages.js'
 import {
   htmlOf,
@@ -63,18 +66,27 @@ function openRecentlyOpened () {
 
 /**
  * The result links worth opening: reader guides only, as guide links
- * (`?q=`) and section links (`?section=…&q=`).
+ * (`?q=`) and section links (`?section=…&q=`). Of each kind, only the wanted
+ * guide's links if it has any.
  *
  * @param {ReturnType<typeof searchGuides>} found - A search's results.
  * @param {Map<string, object>} guidesById - Reader guides.
+ * @param {string} wantedId - The guide this switch is after.
  * @returns {{ guideLinks: object[], sectionLinks: object[] }} The links.
  */
-function openableLinks (found, guidesById) {
+function openableLinks (found, guidesById, wantedId) {
   const links = found.links.filter((link) => guidesById.has(link.guideId))
 
+  const wanted = (pool) => {
+    const own = pool.filter((link) => link.guideId === wantedId)
+    return own.length > 0 ? own : pool
+  }
+
   return {
-    guideLinks: links.filter((link) => !link.href.includes('section=')),
-    sectionLinks: links.filter((link) => link.href.includes('section='))
+    guideLinks: wanted(links.filter((link) =>
+      !link.href.includes('section='))),
+    sectionLinks: wanted(links.filter((link) =>
+      link.href.includes('section=')))
   }
 }
 
@@ -103,17 +115,19 @@ function linkParams (href) {
  *
  * @param {object[]} terms - Terms from setup().
  * @param {Map<string, object>} guidesById - Reader guides.
+ * @param {string} wantedId - The guide this switch is after.
  * @param {{ kind?: string, inGuide?: boolean }[]} [planned] - Smoke's fixed
  *   searches. Without it, the number and kind of searches are random.
  * @returns {ReturnType<typeof searchGuides> | null} The last results, of
  *   either kind, that had guides to open, if any.
  */
-function runSearches (terms, guidesById, planned) {
+function runSearches (terms, guidesById, wantedId, planned) {
   const searches = planned
     ? planned.length
     : randomInt(SEARCHES_PER_SWITCH_MIN, SEARCHES_PER_SWITCH_MAX)
   const hasOpenable = (found) => {
-    const { guideLinks, sectionLinks } = openableLinks(found, guidesById)
+    const { guideLinks, sectionLinks } =
+      openableLinks(found, guidesById, wantedId)
     return guideLinks.length + sectionLinks.length > 0
   }
 
@@ -127,7 +141,7 @@ function runSearches (terms, guidesById, planned) {
 
     const plan = planned ? planned[index] : {}
     const sectionLinks = lastAll
-      ? openableLinks(lastAll.found, guidesById).sectionLinks
+      ? openableLinks(lastAll.found, guidesById, wantedId).sectionLinks
       : []
     const inGuide = planned
       ? plan.inGuide === true
@@ -146,7 +160,7 @@ function runSearches (terms, guidesById, planned) {
       continue
     }
 
-    const entry = pickTerm(terms, plan.kind)
+    const entry = pickTerm(terms, wantedId, plan.kind)
     const found = group('Search all guides', () => searchGuides(entry))
 
     if (hasOpenable(found)) {
@@ -160,15 +174,16 @@ function runSearches (terms, guidesById, planned) {
 
 /**
  * Opens a search result: a section link or a guide link in the shares the
- * settings give, or a random guide when nothing was found.
+ * settings give, or the wanted guide directly when nothing was found.
  *
  * @param {ReturnType<typeof searchGuides> | null} found - Results.
  * @param {Map<string, object>} guidesById - Reader guides.
+ * @param {string} wantedId - The guide this switch is after.
  * @param {'section' | 'guide'} [planned] - Smoke's fixed choice.
  */
-function openResult (found, guidesById, planned) {
+function openResult (found, guidesById, wantedId, planned) {
   const { guideLinks, sectionLinks } = found
-    ? openableLinks(found, guidesById)
+    ? openableLinks(found, guidesById, wantedId)
     : { guideLinks: [], sectionLinks: [] }
 
   const preferSection = planned
@@ -180,9 +195,7 @@ function openResult (found, guidesById, planned) {
   const link = randomItem(pool)
 
   if (!link) {
-    group('Open a guide', () =>
-      openGuide(randomItem([...guidesById.values()]))
-    )
+    group('Open a guide', () => openGuide(guidesById.get(wantedId)))
     return
   }
 
@@ -202,6 +215,7 @@ function switcher (data) {
   }
 
   const guidesById = new Map(data.guides.map((guide) => [guide.id, guide]))
+  const [wanted] = guidesForTurn(data.guides, exec.scenario.iterationInTest)
   const plan = IS_SMOKE
     ? SMOKE_PLANS[exec.vu.iterationInScenario % SMOKE_PLANS.length]
     : null
@@ -215,11 +229,13 @@ function switcher (data) {
     thinkTime()
   }
 
-  const found = runSearches(data.terms, guidesById, plan && plan.searches)
+  const found = runSearches(
+    data.terms, guidesById, wanted.id, plan && plan.searches
+  )
 
   thinkTime()
 
-  openResult(found, guidesById, plan && plan.open)
+  openResult(found, guidesById, wanted.id, plan && plan.open)
 }
 
 export { switcher }

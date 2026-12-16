@@ -86,6 +86,12 @@ if [ ! -f "${RESULTS_DIR}/index.html" ]; then
   [ "$test_exit_code" -eq 0 ] && test_exit_code=1
 fi
 
+# k6 skips the dashboard on short runs, so the report links to it only here.
+if [ -f "${RESULTS_DIR}/index.html" ] && [ -f "${RESULTS_DIR}/dashboard.html" ]; then
+  sed -i 's|<!-- Dashboard link -->|<p><a href="dashboard.html">Charts of this run over time</a></p>|' \
+    "${RESULTS_DIR}/index.html"
+fi
+
 if [ -n "${RESULTS_OUTPUT_S3_PATH:-}" ]; then
   if aws ${S3_ENDPOINT:+--endpoint-url=$S3_ENDPOINT} \
     s3 cp "$RESULTS_DIR" "$RESULTS_OUTPUT_S3_PATH" --recursive; then

@@ -36,6 +36,7 @@ import {
   vusFor
 } from './load-model.js'
 import {
+  loadFigures,
   scoped,
   thresholds,
   UPLOAD_SCENARIO,
@@ -289,7 +290,16 @@ const PROFILES = {
  */
 function profileOptions (name) {
   if (PROFILES[name]) {
-    return { ...COMMON_OPTIONS, ...PROFILES[name]() }
+    const profile = PROFILES[name]()
+
+    return {
+      ...COMMON_OPTIONS,
+      ...profile,
+      thresholds: {
+        ...profile.thresholds,
+        ...loadFigures(Object.keys(profile.scenarios))
+      }
+    }
   }
 
   const known = Object.keys(PROFILES).join(', ')
