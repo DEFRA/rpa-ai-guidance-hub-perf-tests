@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.12@sha256:93bfd3b68c109427185cd78b4779fc82b484b0b7618e36d0f104d4d801e66d25 # 1.12: ADD --checksum
 
 # k6 v1: v2 changes the summary data that k6-summary 0.0.2 reads.
-FROM grafana/k6:1.8.3@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+FROM grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
 
 # Root: the k6 user can't write to the dev stack's bind-mounted reports folder.
 USER root
